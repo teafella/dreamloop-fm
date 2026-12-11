@@ -465,6 +465,14 @@ static void fill_step_slots(kslot_t *k, char *cap, int capn)
 /* a track's clock against the sixteenths: x2 (1/32), x1 (1/16), /2 (1/8), /4 (1/4) */
 static const char *clk_tag(const track_t *t) { return t->div == DIV_32 ? "x2" : t->div == 2 ? "/2" : t->div == 4 ? "/4" : "x1"; }
 
+static void verb_slot(kslot_t *k, const char *off)   /* ROOM to the right, SPACE to the left, from the middle */
+{
+    const int v = mix_verb();
+    slot_label(k, v < 0 ? "Space" : v > 0 ? "Room" : off);
+    if (v) g_fmt(k->value, 20, "%d%%", v < 0 ? -v : v); else pl_strncpy(k->value, "OFF", 20);
+    k->frac = (float)v / 100.0f; k->bi = 1;
+}
+
 static void page_slots(kslot_t *k, char *cap, int capn, const char **hint)
 {
     int i, snd = CH[Q.cur].last.snd & 3;
@@ -573,12 +581,10 @@ static void page_slots(kslot_t *k, char *cap, int capn, const char **hint)
         const tmix_t *t = ui_algo_mix();
         const int send = verb ? t->verb : t->dly, tone = verb ? S.space.vtone : S.space.dtone;
         if (verb) {
-            slot_label(&k[0], "Amount");
-            if (S.mix.verb) g_fmt(k[0].value, 20, "%d%%", S.mix.verb); else pl_strncpy(k[0].value, "OFF", 20);
-            k[0].frac = S.mix.verb / 100.0f;
+            verb_slot(&k[0], "Amount");
             slot_label(&k[1], "Decay");
             if (S.space.vdec) {
-                const int ds = (int)(verb_rt(S.space.vdec) * 10.0f + 0.5f);
+                const int ds = (int)(verb_rt(S.space.vdec, mix_verb() < 0) * 10.0f + 0.5f);
                 g_fmt(k[1].value, 20, "%d.%dS", ds / 10, ds % 10);
             } else pl_strncpy(k[1].value, "AUTO", 20);
             k[1].frac = S.space.vdec / 100.0f;
@@ -603,7 +609,7 @@ static void page_slots(kslot_t *k, char *cap, int capn, const char **hint)
     }
     case PG_MIX: {
         static const char *const L[4] = {"Level", "Comp", "Drive", "Reverb"};
-        const uint8_t v[4] = {S.mix.vol, S.mix.comp, S.mix.drive, S.mix.verb};
+        const uint8_t v[3] = {S.mix.vol, S.mix.comp, S.mix.drive};
         const int sel = ui_mix_sel(), part = sel >= LFO_DRUM ? sel - LFO_DRUM : -1;
         if (sel) {                                    /* a track or drum picked: its place in the mix */
             const tmix_t *t = part >= 0 ? &MX.pmix[part] : &MX.tmix[sel - 1];
@@ -625,7 +631,8 @@ static void page_slots(kslot_t *k, char *cap, int capn, const char **hint)
             *hint = part >= 0 ? "turn: this drum" : "turn: this track";
             break;
         }
-        for (i = 0; i < 4; i++) {
+        verb_slot(&k[3], "Reverb");
+        for (i = 0; i < 3; i++) {
             slot_label(&k[i], L[i]);
             if (i && v[i] == 0) pl_strncpy(k[i].value, "OFF", 20);
             else if (i) g_fmt(k[i].value, 20, "%d%%", v[i]);
@@ -2466,13 +2473,13 @@ void ui_draw(void)
     switch (U.page) {
     case PG_FX: draw_fx_grid(); break;
     case PG_DELAY: case PG_VERB: {
-        static const char *const DLY_INFO[4] = {"Also ECHO's time", "How long it repeats", "Dark .. bright", "Into the delay"};
-        static const char *const VERB_INFO[4] = {"The room's level", "How long it rings", "Dark .. bright", "Into the reverb"};
+        static const char *const DLY_INFO[4] = {"", "", "", ""};
+        static const char *const VERB_INFO[4] = {"Right room, left space", "", "", ""};
         draw_knob_rows(U.page == PG_VERB ? VERB_INFO : DLY_INFO, 0);
         break;
     }
     case PG_MIX: {                                    /* the sum; a track picked: that track (its tab lit) */
-        static const char *const MIX_INFO[4] = {"Master level", "Glue and punch", "Warm saturation", "Stereo room"};
+        static const char *const MIX_INFO[4] = {"Master level", "Glue and punch", "Warm saturation", "Right room, left space"};
         static const char *const TRK_INFO[4] = {"Left or right", "Its own saturation", "Its echo send", "Its reverb send"};
         static const char *const LOCK_INFO[4] = {"This step's pan", "This step's drive", "This step's echo", "This step's reverb"};
         const int one = ui_mix_sel() != 0;

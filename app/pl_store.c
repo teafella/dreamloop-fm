@@ -482,7 +482,7 @@ int store_song_decode(const uint8_t *buf, int len)
     S.song_on = (uint8_t)(r8(&r) != 0);
     (void)r8(&r);                          /* (was the song-wide morph) */
     S.mix.vol = (uint8_t)pl_clampi(r8(&r), 0, 100); S.mix.comp = (uint8_t)pl_clampi(r8(&r), 0, 100);
-    S.mix.drive = (uint8_t)pl_clampi(r8(&r), 0, 100); S.mix.verb = (uint8_t)pl_clampi(r8(&r), 0, 100);
+    S.mix.drive = (uint8_t)pl_clampi(r8(&r), 0, 100); S.mix.verb = (uint8_t)pl_clampi(r8(&r), 0, 200);
     if (v2) S.mx[0].swing = (uint8_t)pl_clampi(r8(&r), 50, 75);
     {   /* 16 positions, some of them empty: the others become the rows */
         uint8_t pos[SLOTS];

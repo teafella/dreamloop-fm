@@ -738,6 +738,14 @@ static void song_mute_key(int b)                       /* a track or drum key: t
 }
 
 static void send_turn(int d, int verb);
+/* the reverb, both ways from OFF: right ROOM, left SPACE; a turn across the middle stops at OFF */
+static void verb_turn(int step)
+{
+    const int was = mix_verb();
+    int v = pl_clampi(was + step, -100, 100);
+    if (was * v < 0) v = 0;
+    S.mix.verb = (uint8_t)(v >= 0 ? v : 100 - v);
+}
 
 static void knob(int k, int d)
 {
@@ -828,13 +836,14 @@ static void knob(int k, int d)
         else if (!verb && k == 0) fx_bend(FX_ECHO, (float)d / 24.0f);   /* (the punch-in's time) */
         else if (!verb && k == 1) S.space.dfb = (uint8_t)pl_clampi(S.space.dfb + step, 0, DFB_MAX);
         else if (!verb) S.space.dtone = (uint8_t)pl_clampi(S.space.dtone + step, 0, 100);
-        else if (k == 0) S.mix.verb = (uint8_t)pl_clampi(S.mix.verb + step, 0, 100);
+        else if (k == 0) verb_turn(step);
         else if (k == 2) S.space.vtone = (uint8_t)pl_clampi(S.space.vtone + step, 0, 100);
         else {                                        /* decay: below the shortest, AUTO */
             int v = S.space.vdec;
             if (!v && d > 0) {                         /* from AUTO: on from where it is */
-                const float a = (float)S.mix.verb / 100.0f, rt = 0.4f + a * a * 3.0f;
-                for (v = 1; v < 100 && verb_rt(v) < rt; v++) {}
+                const int space = mix_verb() < 0;
+                const float a = (float)mix_verb() / 100.0f, rt = space ? 3.0f + a * a * 22.0f : 0.4f + a * a * 3.0f;
+                for (v = 1; v < 100 && verb_rt(v, space) < rt; v++) {}
             }
             if (v) S.space.vdec = (uint8_t)pl_clampi(v + step, 0, 100);
         }
@@ -877,8 +886,9 @@ static void knob(int k, int d)
             }
             if (part >= 0) key_used[BLACK_KEY[BK_S1 + part]] = 1;
             if (h >= 0) key_used[BLACK_KEY[BK_K + h]] = 1;
-        } else {
-            uint8_t *v = k == 0 ? &S.mix.vol : k == 1 ? &S.mix.comp : k == 2 ? &S.mix.drive : &S.mix.verb;
+        } else if (k == 3) verb_turn(step);
+        else {
+            uint8_t *v = k == 0 ? &S.mix.vol : k == 1 ? &S.mix.comp : &S.mix.drive;
             *v = (uint8_t)pl_clampi(*v + step, 0, 100);
         }
         mix_send();

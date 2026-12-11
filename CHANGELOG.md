@@ -4,6 +4,16 @@ Newest first.
 
 ## Next
 
+- **USB out at full level**: the MASTER pot now only sets the speaker and headphones; the USB audio feed (and the
+  master in STEMS) always carries the full-level mix.
+- **SPACE reverb** (from PlayLoop FM upstream): the reverb amount, on MIX and on the Reverb page, turns both ways
+  from OFF: right is ROOM as before, left is SPACE, a big dark hall of 3 to 25 seconds with the dry sound stepping
+  back as it comes up. On the Reverb page DECAY (2 to 25 s here) and TONE work on it too. Older firmware plays a
+  SPACE song with ROOM at full.
+- **Clearer mix with COMP, DRIVE and reverb** (upstream): the reverb comes after drive and compressor, so its tail
+  is not crushed or pumped; TAPE and REVERSE still take it along. DRIVE takes the bass in 8 dB lower and puts it
+  back after; COMP's make-up is smaller and its detector no longer hears below ~90 Hz. Songs with COMP or DRIVE up
+  sound different, and reverb sends below full sit lower behind a heavily compressed mix.
 - **Delay and reverb have their own pages:** FX again from the effects page. Delay: time (the ECHO punch-in's),
   feedback, tone. Reverb: amount, decay (AUTO follows the amount, as before), tone. KNOB 4 on both: the send of the
   track or drum picked with B S M D, K S H P. The new settings are the song's; songs saved before sound the same.

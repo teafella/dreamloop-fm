@@ -158,7 +158,7 @@ typedef struct { uint8_t shape, rate, tgt; int8_t dep; } lfo_t;   /* tgt LT_*; d
 
 /* ------------------------------------------------------------ the song state (saved) */
 typedef struct {
-    uint8_t vol, comp, drive, verb;      /* 0..100 */
+    uint8_t vol, comp, drive, verb;      /* 0..100; verb 101..200: SPACE 1..100 (older firmware: ROOM 100) */
 } mix_t;
 
 typedef struct {                         /* the DELAY and REVERB pages (song-wide) */
@@ -167,7 +167,10 @@ typedef struct {                         /* the DELAY and REVERB pages (song-wid
 } space_t;
 #define DFB_MAX 95
 static const space_t SPACE_DEF = {55, 50, 0, 50};            /* as the effects sounded before they had pages */
-static inline float verb_rt(int dec) { return 0.3f * pl_exp2f(4.3219281f * (float)(dec - 1) / 99.0f); }   /* 0.3 .. 6 s */
+static inline float verb_rt(int dec, int space)   /* ROOM 0.3 .. 6 s, SPACE 2 .. 25 s */
+{
+    return (space ? 2.0f : 0.3f) * pl_exp2f((space ? 3.6438562f : 4.3219281f) * (float)(dec - 1) / 99.0f);
+}
 
 typedef struct {                         /* 1.3: a track's place in the mix (song-wide) */
     uint8_t lev;                         /* 0..100, 100 = as before */
@@ -340,6 +343,7 @@ static inline int sub_plays(const step_t *st, int loop) { return st->met <= 1 ||
 void sub_text(const step_t *st, char *s); /* "*--*" (s: 5 bytes), "" when it plays every pass */
 
 /* sounds */
+int mix_verb(void);                     /* the reverb, -100 (SPACE) .. 100 (ROOM) */
 void kit_send(int ch, int snd);          /* a sound of the pattern in use to the engine */
 void kit_send_slot(int n);               /* pattern n's kit */
 void kit_send_all(void);                 /* every pattern's kit */

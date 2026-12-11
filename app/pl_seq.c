@@ -520,16 +520,18 @@ void kit_default(void)                   /* the factory kit in every pattern; on
 
 static int8_t mix_slot = -1;             /* whose mix the engine has */
 
+int mix_verb(void) { return S.mix.verb <= 100 ? S.mix.verb : -(pl_clampi(S.mix.verb, 101, 200) - 100); }
+
 void mix_send(void)
 {
     mix_slot = (int8_t)Q.cur_slot;
     float v = (float)S.mix.vol / 80.0f;
     int c;
-    eng_set_mix(v > 0.0f ? pl_powf(v, 1.6f) : 0.0f, S.mix.comp / 100.0f, S.mix.drive / 100.0f, S.mix.verb / 100.0f);
+    eng_set_mix(v > 0.0f ? pl_powf(v, 1.6f) : 0.0f, S.mix.comp / 100.0f, S.mix.drive / 100.0f, (float)mix_verb() / 100.0f);
     {   /* tone 50: the filters as they were */
         const float d = (float)((int)S.space.dtone - 50);
         eng_set_space((float)S.space.dfb / 100.0f, 0.4f + d * (d < 0.0f ? 0.007f : 0.0116f),
-                      S.space.vdec ? verb_rt(S.space.vdec) : 0.0f, 0.55f + (float)((int)S.space.vtone - 50) * 0.008f);
+                      S.space.vdec ? verb_rt(S.space.vdec, mix_verb() < 0) : 0.0f, (float)((int)S.space.vtone - 50) * 0.008f);
     }
     for (c = 0; c < NTRK; c++) {
         const tmix_t *t = &MX.tmix[c];

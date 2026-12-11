@@ -36,7 +36,7 @@ static uint32_t stem_w[HALF_FRAMES * 3u] PL_POOL;   /* the stems packed for the 
 /* SETUP > USB OUT: USB ONLY silences the DAC (speaker and headphones: one output, no speaker switch is known)
  * while a computer records over USB audio. The gain ramps over one half (2.9 ms), Q7. */
 static volatile uint8_t usb_only;
-static int32_t dac_gain = 128;
+static float dac_gain = 1.0f;
 /* USB: 0 BOTH (the device plays, the computer records the mix), 1 ONLY (the device silent while it records),
  * 2 STEMS (the device plays; the computer records 6 channels: K S H P and the master; re-enumerates) */
 static volatile uint8_t host_on, host_want;   /* the Launchpad: the port hosts it (SETUP > USB GRID) */
@@ -44,6 +44,9 @@ void plat_set_usb_only(int mode)
 {
     host_want = (uint8_t)(mode == 3);
     usb_only = (uint8_t)(mode == 1);
+#if FELUCCA_UAC
+    eng_set_master_split(1);                 /* (called at start-up too) the pot is applied below, after the USB tap */
+#endif
     eng_set_stems(mode == 2);
     usb_stems_switch(mode == 2, fm1_ms);
 }
@@ -111,16 +114,19 @@ void fm1_alnk0_irq(void)                     /* via isr_alnk0 (bsp/chip/fm1_isr.
             }
             uac_tap(uac_tmp, HALF_FRAMES);
         }
-        {
-            int32_t g1 = (usb_only && uac.feed) ? 0 : 128, g0 = dac_gain;
-            if (g0 != g1 || g1 == 0) {
+        {   /* the speaker: the MASTER pot (the engine leaves it out, so the USB feed above is at full level), and
+             * silent while USB ONLY records. The gain ramps over the half. */
+            float g1 = (usb_only && uac.feed) ? 0.0f : eng_master_now(), g0 = dac_gain;
+            int sync = eng_sync_out();
+            if (g0 != 1.0f || g1 != 1.0f) {
+                float st = (g1 - g0) / (float)HALF_FRAMES;
                 for (i = 0; i < HALF_FRAMES; i++) {
-                    int32_t g = (g0 * (int32_t)(HALF_FRAMES - i) + g1 * (int32_t)i) / (int32_t)HALF_FRAMES;
-                    o[2u * i] = (o[2u * i] >> 7) * g;           /* (24 bit: no 64-bit products, CPU.md) */
-                    o[2u * i + 1u] = (o[2u * i + 1u] >> 7) * g;
+                    float g = g0 + st * (float)i;
+                    if (!sync) o[2u * i] = (int32_t)((float)o[2u * i] * g);   /* (the left is the sync pulse then) */
+                    o[2u * i + 1u] = (int32_t)((float)o[2u * i + 1u] * g);
                 }
-                dac_gain = g1;
             }
+            dac_gain = g1;
         }
 #endif
         fm1_audio_ack_half();

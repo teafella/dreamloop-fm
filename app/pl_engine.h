@@ -101,9 +101,11 @@ void eng_set_mix(float vol_gain, float comp01, float drive01, float verb01);
 void eng_set_track(int ch, float gain, float pan, float drive01, float send01);   /* the track mixer: level as a
                                                    gain, pan -1..1, its own drive, its reverb send */
 void eng_set_delay_send(int ch, float send01);   /* a track's send into the echo (the punch-in's, at its time) */
-void eng_set_space(float dly_fb, float dly_lp, float verb_rt, float verb_damp);   /* the echo's feedback and loop
-                                                   low-pass, the reverb's RT60 (0: with its amount) and damping */
+void eng_set_space(float dly_fb, float dly_lp, float verb_rt, float verb_tone);   /* the echo's feedback and loop
+                                                   low-pass, the reverb's RT60 (0: with its amount) and what is added to its damping */
 void eng_track_peaks(float *p);                    /* ENG_NCH peaks since the last call (after level and pan) */
+void eng_set_master_split(int on);                 /* 1: eng_render leaves the MASTER pot out (the platform applies eng_master_now() after its USB tap) */
+float eng_master_now(void);
 void eng_set_master(float gain);                   /* the MASTER pot, 0..1 (applied last) */
 void eng_set_stems(int on);                         /* 1: keep each track's voices apart (USB STEMS) */
                                                     /* (c: K S H P; P is its four voices summed) */

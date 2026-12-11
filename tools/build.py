@@ -52,10 +52,11 @@ DIAG = False                         # --diag: start-up stages drawn on the scre
 BLE = False                          # --ble: the Bluetooth MIDI build (firmware/ble, the JieLi BT libraries)
 MEASURE = False                      # --ble --measure: link with room to spare, report the sizes, no package
 CORE2 = True                         # part of the audio on the second core (--one-core: off)
-# the app's units, all -Os unless named in FAST_UNITS
+# the app's units, -Oz (the app slot is nearly full) except the audio's (OS_UNITS: -Os), or FAST_UNITS
 APP_UNITS = ["pl_engine.c", "pl_hort.c", "pl_plaits.cpp", "pl_lxr.c", "pl_gfx.c", "pl_data.c", "pl_rand.c", "pl_seq.c", "pl_lab.c", "pl_undo.c",
              "pl_store.c", "pl_ui.c", "pl_draw.c", "pl_splash.c", "pl_grid.c", "pl_main.c"]
-FAST_UNITS = set()                    # units compiled -O2; all -Os saves 24 KB of flash (watch the DSP load)
+OS_UNITS = {"pl_engine.c", "pl_hort.c", "pl_plaits.cpp", "pl_lxr.c"}   # the audio: -Os (all -Oz costs ~60% more DSP load)
+FAST_UNITS = set()                    # units compiled -O2, for flash space left over (watch the DSP load)
                                       # speed first again: {"pl_engine.c", "pl_hort.c", "pl_plaits.cpp", "pl_lxr.c"}
 # Plaits (C++): no run-time, and app/plaits/shim for the two C library functions it needs
 CXXFLAGS = ["-x", "c++", "-std=gnu++11", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics",
@@ -247,6 +248,7 @@ def build_ble(flags):
 
 def build_app():
     flags = [*CFLAGS, *FPU, *HAL_INC, "-Iapp", "-Ifirmware/playloop", "-DPL_FM1=1", f'-DFELUCCA_ID="{PRODUCT}"']
+    flags[flags.index("-Os")] = "-Oz"   # (the app only: the update loader stays as it was)
     if CORE2:                       # part of the audio on the second core (one core if a unit cannot run it)
         flags += ["-DPL_CORE2=1", "-DFM1_CPU1=1", "-DFM1_CPU1_FALLBACK=1"]
     if BLE:                         # (large program: every unit may call the RAM-resident memcpy, --wrap=memcpy)
@@ -264,7 +266,7 @@ def build_app():
         units.append(("cc", "-c", hal_file("fm1_cpu1.S"), "-o", OUT / "fm1_cpu1.o"))
         objs.append(OUT / "fm1_cpu1.o")
     for u in APP_UNITS:
-        f = [("-O2" if x == "-Os" else x) for x in flags] if u in FAST_UNITS else flags
+        f = [("-O2" if x == "-Oz" else x) for x in flags] if u in FAST_UNITS else [("-Os" if x == "-Oz" else x) for x in flags] if u in OS_UNITS else flags
         obj = OUT / (Path(u).stem + ".o")
         units.append(("cc", *f, *(CXXFLAGS if u.endswith(".cpp") else []), "-c", APP / u, "-o", obj))
         objs.append(obj)

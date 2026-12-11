@@ -1,0 +1,23 @@
+# the reverb knob both ways: right ROOM, left SPACE (stored 101..200), the middle stops at OFF; through a save
+wait 4600
+tap GLO
+wait 100
+turn K4 10
+shot sp_mix_room
+turn K4 -40
+wait 200
+shot sp_mix_off
+turn K4 -20
+wait 200
+shot sp_mix_space
+tap FX
+tap FX
+tap FX
+wait 3500
+shot sp_verb_auto
+turn K2 1
+wait 300
+shot sp_verb_decay
+songtrip
+wait 300
+shot sp_verb_trip
