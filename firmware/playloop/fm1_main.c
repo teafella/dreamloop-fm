@@ -115,8 +115,8 @@ void fm1_alnk0_irq(void)                     /* via isr_alnk0 (bsp/chip/fm1_isr.
             uac_tap(uac_tmp, HALF_FRAMES);
         }
         {   /* the speaker: the MASTER pot (the engine leaves it out, so the USB feed above is at full level), and
-             * silent while USB ONLY records. The gain ramps over the half. */
-            float g1 = (usb_only && uac.feed) ? 0.0f : eng_master_now(), g0 = dac_gain;
+             * nothing else. The gain ramps over the half. */
+            float g1 = eng_master_now(), g0 = dac_gain;   /* (USB ONLY no longer silences it: the pot does) */
             int sync = eng_sync_out();
             if (g0 != 1.0f || g1 != 1.0f) {
                 float st = (g1 - g0) / (float)HALF_FRAMES;
