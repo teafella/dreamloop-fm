@@ -1,0 +1,35 @@
+# LFOs on an engine's knobs: S808 on S, so after the notes' targets its LFO has TONE, SNAP, NTONE (knobs 3..5,
+# targets 32..34); K808 on K has its own DRIVE, so the OUT page shows no second one
+wait 4600
+setsnd 0 0 roundbd
+setsnd 1 0 warmsn
+setstep 1 0 0
+setstep 1 4 0
+setstep 1 8 0
+setstep 1 12 0
+tap K
+tap EDIT
+wait 200
+tap EDIT
+wait 200
+tap EDIT
+wait 200
+shot lfoeng_k_out
+tap LFO
+wait 100
+tap S
+wait 100
+turn K1 9
+wait 100
+lfo
+shot lfoeng_last
+turn K1 -1
+wait 100
+lfo
+shot lfoeng_snap
+turn K4 20
+turn K3 -1
+wait 1500
+shot lfoeng_page
+songtrip
+lfo

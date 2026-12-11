@@ -8,10 +8,27 @@
 #define PL_ENGINE_H
 #include <stdint.h>
 
-#define ENG_NCH 4
+#define ENG_NTRK 4                     /* K S H P: the kits' layout */
+#define ENG_NCH 7                      /* the voices: K S H, then P's four sounds, one each (their own sequencer lanes) */
+static inline int eng_trk(int c) { return c < ENG_NTRK - 1 ? c : ENG_NTRK - 1; }
 #define ENG_NSND 4
 #define ENG_NPARAM 18
+/* the filter and envelope values a sound holds besides its 18 (bytes, all 0: filter off, no sustain). Where a
+ * sound type has its own place for one (a synth's filter, an LXR's, a classic drum's attack and decay) that is
+ * used and the byte here is not */
+#define ENG_NX 16
+#define X_F2END 12                    /* ... filter 2's; the rest (envelope 2) its 'W' */
+#define X_SAVED 8                     /* the first ones are the song's 'X' section, the rest (filter 2) its 'Y' */
+enum { X_ATK, X_SUS, X_REL, X_FTYPE, X_CUT, X_RES, X_ENV,     /* X_FTYPE 0 off, 1 low, 2 band, 3 high; X_ENV signed */
+       X_F2TYPE = X_SAVED, X_F2CUT, X_F2RES, X_F2ENV,        /* filter 2: 0 off, 1 low, 2 band, 3 high, 4 bell, 5, 6 shelves */
+       X_E2ATK = X_F2END, X_E2DEC, X_E2DEP, X_E2DEST };      /* envelope 2; X_E2DEP signed; X_E2DEST 0: the voice's usual */
+/* where envelope 2 goes (the engine's numbers; X_E2DEST is one more) */
+enum { E2_OFF, E2_CUT1, E2_RES1, E2_CUT2, E2_RES2, E2_PITCH, E2_LEVEL, E2_PAN, E2_DRIVE, E2_NOISE, E2_TIMBRE, E2_HARM, E2_MORPH,
+       E2_EQHZ, E2_EQDB, E2_COLOR, E2_SUB, E2_MODAMT, E2_MODRATE, E2_N };
+#define E2_KNOB E2_N                      /* one of the voice's own knobs (an engine's, an LXR's) */
+#define E2_XKNOB 64                       /* X_E2DEST from here on: knob number X_E2DEST - E2_XKNOB */
 #define ENG_NBANK 16                   /* one kit per pattern */
+#define ENG_NMOD 6                     /* LFOs on one note's sound: LFO 1 and 2 of all, the track and the drum */
 
 /* master fx mask bits (as the original engine) */
 enum {
@@ -23,27 +40,57 @@ typedef struct {
     uint32_t time;              /* engine clock, samples */
     uint8_t ch, snd, mto, kind; /* kind 0 note, 1 duck, 2 sync pulse */
     uint8_t bank;               /* the pattern whose kit plays it */
-    uint8_t smk;                /* 2.2: an LFO on the synth's values: two SY_* + 1, 4 bits each (in the padding) */
-    int8_t smv[2];              /* their amounts, -100..100 */
+    uint8_t smk[ENG_NMOD];      /* 2.2: LFOs on the sound's values: EM_* codes */
+    int8_t smv[ENG_NMOD];       /* their amounts, -100..100 */
+    uint8_t lk;                 /* the step's parameter locks (pl_app.h LK_AT), 0 none */
+    int8_t ds, vs;              /* this note's offsets on its lane's delay and reverb sends, percent */
+    int16_t sref;               /* a sound lock: that preset instead of the kit's, -1 none */
+    uint8_t glen;               /* the step's trigger length 1..12: how long a sustaining note is held */
     float vol, pitch, decmul, modamt, modrate, pan, xfm, tone, mamt;
 } eng_event_t;
 
 void eng_init(float sample_rate);
 float eng_sr(void);
 uint32_t eng_now(void);                            /* samples rendered so far */
+/* the scope: the samples of voice ch (-1 none) as they are rendered. eng_scope_head: the next place of the ring */
+#define ENG_SCOPE_N 800
+void eng_set_scope(int ch);
+int eng_scope_head(void);
+int eng_scope_at(int i);                           /* about +-8000 full */
+/* slide (portamento): each note of this voice comes in from the last one's pitch, 0 off .. 1 the slowest */
+void eng_set_slide(int ch, float slide01);
+/* is voice ch sounding a note of sound snd? Then the seconds since it began, and its trigger length */
+int eng_voice_age(int ch, int snd, float *secs, int *glen);
 
 int eng_push(const eng_event_t *e);
-void eng_synth_mod(int k0, int v0, int k1, int v1);   /* the next eng_trigger: LFOs on a synth's values (SY_* + 1, 0 none) */                /* 0: the queue was full */
+void eng_hit_mod(const uint8_t *k, const int8_t *v);   /* the next eng_trigger: LFOs on its sound, ENG_NMOD (EM_*, 0 none) */
+void eng_hit_locks(int at, int sref, int dsend, int vsend);   /* ... and the step's locks, sound lock, send offsets */
+/* what a lock or LFO value does to a sound: p and its ENG_NX bytes x changed in place as the voice would hear it */
+void eng_preview(float *p, uint8_t *x, int code, float v);
+void eng_hit_len(int len);                         /* ... and the step's trigger length */
 void eng_trigger(int ch, int snd, uint32_t when, float vol, float pitch, float decmul, float modamt,
                  float modrate, float pan, float xfm, float tone, int morph_to, float morph_amt, int bank);
 /* where the kits live: sound (bank, ch, snd) is at base + ((bank * 4 + ch) * 4 + snd) * stride, its 18 values
- * at offset; read when a note fires (NULL: the factory kit) */
+ * at offset with its ENG_NX bytes after them; read when a note fires (NULL: the factory kit) */
 void eng_set_kit_source(const void *base, int stride, int offset);
+/* the parameter locks: n {at, tgt, val} bytes per pattern, stride bytes apart; targets lo..hi-1 are the sound's
+ * values (EM_* = tgt - lo + 1). sound: a preset's ENG_NPARAM values, for a sound lock */
+void eng_set_lock_source(const void *first, int stride, int n, int lo, int hi, int lo2,
+                         void (*sound)(int idx, float *p, uint8_t *x));   /* lo2..: the EM_VCUT.. targets */
 void eng_sync_pulse(uint32_t when);
 void eng_midi_clock(uint32_t when, uint8_t st);    /* MIDI clock out: F8 / FA at that sample (plat_midi_rt) */
 void eng_midi_clock_stop(void);                    /* drop the queued ones, send FC */
 
 /* master: mask, crank filter -1..1, tempo, per-effect values */
+/* what an LFO can move in a sound, for one note. The order is that of the sequencer's targets from LT_SYN
+ * (pl_app.h: target = LT_SYN + code - 1): don't reorder, songs hold them */
+enum { EM_NONE, EM_MACHINE, EM_COLOR, EM_SUB, EM_NOISE, EM_GLIDE, EM_RESO, EM_FENV, EM_DRIVE,
+       EM_KNOB,                          /* 9..14: an engine's knobs 3..8 (old songs: an LXR's six) */
+       EM_CUTOFF = EM_KNOB + 6, EM_ATTACK, EM_FDECAY, EM_FTYPE, EM_EQHZ, EM_EQDB,
+       EM_DMOD, EM_RATE, EM_AMOUNT, EM_SHAPE, EM_NATK,   /* a classic drum's own */
+       EM_LXR };                         /* + an LXR voice's setting */
+#define EM_VCUT 120                      /* the common filter and envelope (above the LXR's settings) */
+enum { EM_VRES = EM_VCUT + 1, EM_VDEC, EM_VTYPE, EM_SUS, EM_REL, EM_F2CUT, EM_F2RES, EM_F2TYPE, EM_F2ENV, EM_E2ATK, EM_E2DEC, EM_E2DEP, EM_E2DEST, EM_VEND };   /* (the filter env: EM_FENV) */
 void eng_set_fx(int mask);
 void eng_set_filter(float f);
 void eng_set_tempo(float bpm);
@@ -53,9 +100,13 @@ void eng_set_fx_values(float crush01, float tape_sec, int rev_16ths, float fuzz0
 void eng_set_mix(float vol_gain, float comp01, float drive01, float verb01);
 void eng_set_track(int ch, float gain, float pan, float drive01, float send01);   /* the track mixer: level as a
                                                    gain, pan -1..1, its own drive, its reverb send */
+void eng_set_delay_send(int ch, float send01);   /* a track's send into the echo (the punch-in's, at its time) */
+void eng_set_space(float dly_fb, float dly_lp, float verb_rt, float verb_damp);   /* the echo's feedback and loop
+                                                   low-pass, the reverb's RT60 (0: with its amount) and damping */
 void eng_track_peaks(float *p);                    /* ENG_NCH peaks since the last call (after level and pan) */
 void eng_set_master(float gain);                   /* the MASTER pot, 0..1 (applied last) */
 void eng_set_stems(int on);                         /* 1: keep each track's voices apart (USB STEMS) */
+                                                    /* (c: K S H P; P is its four voices summed) */
 const float *eng_stem(int c);                      /* track c, mono, the last eng_render call's frames */
 int eng_sync_out(void);                            /* 1: the left channel carries sync pulses */
 void eng_set_sync_out(int on);                     /* left: sync pulses, right: drums mono */
@@ -68,8 +119,12 @@ void eng_note_load(float busy_fraction);           /* the platform reports how l
 
 /* render n stereo frames as float, -1..1 after the soft clip (before the MASTER gain) */
 void eng_render(float *left, float *right, int n);
+/* a second core for part of the voices: run hands it fn(arg) (0: do it yourself), wait returns 0 when it is done
+ * (-1: it gave up, do it yourself). Never set: one core. */
+void eng_set_worker(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
+int eng_core2(uint32_t *jobs);          /* 0 one core, 1 two (jobs: the second's so far), -1 the second gave up */
 
 /* the sounds the sequencer and the UI expect (factory kit, for an empty start) */
-extern const float ENG_FACTORY_KIT[ENG_NCH][ENG_NSND][ENG_NPARAM];
+extern const float ENG_FACTORY_KIT[ENG_NTRK][ENG_NSND][ENG_NPARAM];
 
 #endif

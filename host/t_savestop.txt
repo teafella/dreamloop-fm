@@ -1,0 +1,13 @@
+# notes added while playing, with the in-playback write refused (a computer recording over USB): stopping saves
+# them the ordinary way. host/t_savestop2.txt loads the flash image and looks
+wait 4600
+rtbusy 1
+tap PLAY
+wait 500
+tap w1
+tap w3
+tap w5
+wait 9000
+tap PLAY
+wait 8000
+flash save /tmp/savestop.img

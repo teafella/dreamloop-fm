@@ -1,0 +1,156 @@
+# SONG as a list: rows of pattern, repeats and mutes
+wait 4600
+tap ARP
+tap ARP
+echo --- patterns 1 and 2 rolled
+tap SEQ
+tap w2
+tap ARP
+tap ARP
+tap SEQ
+tap w1
+echo --- SONG: one row
+tap SEQ
+song
+songmode
+echo --- knob 4 past the end: a copy below; its pattern from a white key, repeats from knob 2
+turn K2 1
+turn K4 1
+song
+turn K4 1
+tap w2
+turn K2 2
+song
+echo --- a fast turn stops at the end; one click asks, the second adds
+turn K4 -5
+turn K4 9
+song
+turn K4 1
+wait 200
+shot sl_ask
+song
+wait 1500
+turn K4 1
+song
+turn K4 1
+tap w3
+turn K2 -8
+song
+echo --- knob 3 moves the row up, and back
+turn K3 -2
+song
+turn K3 2
+song
+echo --- row 2: bass and hat muted; D muted, then a drum key brings D and that drum back
+turn K4 -1
+down K
+up K
+down S3
+up S3
+song
+down P
+up P
+shot sl_dmute
+down S1
+up S1
+song
+songmode
+echo --- stopped, row 1 selected: its mutes
+turn K4 -1
+songmode
+shot sl_rows
+echo --- X does nothing here
+down MUTE
+up MUTE
+song
+echo --- hold C: the row goes, after the bar
+turn K4 5
+down CLEAR
+wait 300
+shot sl_hold
+wait 1200
+up CLEAR
+song
+tap UNDO
+song
+echo --- save and load
+songtrip
+song
+echo --- playback: row 1 once, row 2 (bass muted) once; start in PATTERNS on 3
+turn K4 -9
+turn K2 -9
+tap SEQ
+tap w3
+tap PLAY
+wait 700
+songmode
+echo --- SONG opened mid-bar: the pattern plays out, then row 1
+tap SEQ
+songmode
+wait 1500
+songmode
+wait 2000
+echo --- row 2: its 4 times, the bass muted
+songmode
+echo --- editing a row that is not playing leaves the sound alone; the playing one is heard at once
+down S
+up S
+songmode
+turn K4 1
+down H
+up H
+songmode
+echo --- HOME: another page, the song goes on; SEQ comes back to SONG
+tap HOME
+wait 2000
+songmode
+tap SEQ
+song
+echo --- SEQ to PATTERNS: this row's pattern loops on with its mutes
+tap SEQ
+songmode
+wait 9000
+songmode
+tap PLAY
+echo --- a long list scrolls; deleting down to the last row, which stays
+tap SEQ
+turn K4 99
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+song
+shot sl_long
+songtrip
+song
+echo --- a tap on C: a copy below the selected row; a hold still deletes
+turn K4 -99
+turn K4 1
+song
+tap CLEAR
+song
+tap UNDO
+song
+tap CLEAR
+down CLEAR
+wait 1500
+up CLEAR
+song

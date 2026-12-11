@@ -1,0 +1,71 @@
+# D's four parts: a lane each (D-K D-S D-H D-P), their squares on the step page and the mixer, a number key held on
+# the mixer, a part muted, the dice by role, a song round trip
+wait 4600
+tap P
+tap S1
+shot l_dk
+tap S3
+tap w3
+tap w7
+wait 200
+shot l_dh
+syn
+tap PLAY
+wait 1500
+shot l_play
+down MUTE
+tap S3
+up MUTE
+wait 300
+shot l_muted
+tap PLAY
+tap GLO
+wait 300
+shot l_mix
+down S2
+turn ALGO -10
+turn K2 6
+wait 300
+shot l_mixpart
+up S2
+down P
+turn ALGO -5
+wait 200
+up P
+tmix
+songtrip
+tmix
+syn
+tap ARP
+wait 300
+shot l_arp
+rollsyn
+syn
+tap HOME
+wait 300
+shot l_rolled
+tap HOME
+wait 300
+shot l_tracks
+tap PLAY
+wait 4000
+stat
+# the LFO tabs, evolve over the parts
+tap LFO
+wait 300
+shot l_lfo
+tap ARP
+turn K3 20
+wait 9000
+ev
+# one sound on B S M: the numbers go to D from any track; an old song (a track on its third sound) loads as it was
+tap HOME
+tap K
+tap S2
+cur
+tap ENV
+wait 300
+shot l_sound
+tap K
+wait 200
+shot l_soundb

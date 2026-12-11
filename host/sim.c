@@ -15,6 +15,9 @@
 #include "../app/pl_ui.h"
 #include "../app/pl_gfx.h"
 #include "../firmware/playloop/fm1_mirror.h"
+#include "../app/pl_hort.h"
+#include "../app/pl_lxr.h"
+#include <math.h>
 
 #define SR 44100
 #define NSEC 24
@@ -45,8 +48,10 @@ int plat_flash_prog(int s, uint32_t off, const void *src, uint32_t n)
     for (i = 0; i < n; i++) flash[s][off + i] &= ((const uint8_t *)src)[i];   /* NOR: only 1 -> 0 */
     return 0;
 }
+static int rt_busy;                      /* "rtbusy 1": no write while the audio runs, as while a computer records */
 int plat_flash_prog_rt(int s, uint32_t off, const void *src, uint32_t n)
 {
+    if (rt_busy) return 1;
     rt_writes++;
     return plat_flash_prog(s, off, src, n);
 }
@@ -237,12 +242,24 @@ static void run_ms(uint32_t dt)
 
 /* the notes as they fire (seq_trigger): hitlog N prints the next N */
 static int hit_log;
+static void print_locks(void)
+{
+    int i;
+    printf("locks p%d:", Q.cur_slot + 1);
+    for (i = 0; i < NLOCK; i++) {
+        const plock_t *l = &S.pat[Q.cur_slot].lk[i];
+        if (l->at) printf(" %d.%d:%d=%d", (l->at - 1) / 16, (l->at - 1) % 16 + 1, l->tgt, l->val);
+    }
+    printf("\n");
+}
+
 void sim_hit(int ch, uint32_t when, float vol, float pit, float pan, float xfm, float morph)
 {
     if (hit_log <= 0) return;
     hit_log--;
     printf("%7.1f ms ", (double)when * 1000.0 / SR);
-    printf("hit %c vol %.2f pit %+.0f pan %+.2f fm %.2f morph %.2f\n", "KSHP"[ch & 3], (double)vol, (double)pit, (double)pan, (double)xfm, (double)morph);
+    static const char *const LN[] = {"B", "S", "M", "D-K", "D-S", "D-H", "D-P"};
+    printf("hit %s vol %.2f pit %+.0f pan %+.2f fm %.2f morph %.2f\n", LN[ch % 7], (double)vol, (double)pit, (double)pan, (double)xfm, (double)morph);
 }
 
 static void shot(const char *name)
@@ -290,6 +307,65 @@ static void set(const char *n, int down)
     int k, b = ctrl(n, &k);
     uint32_t *m = k ? &in.keys : &in.buttons;
     if (down) *m |= 1u << b; else *m &= ~(1u << b);
+}
+
+/* modelwalk: with a track's Edit page open, turns VOICE and then MODEL a click at a time, up through every list and
+ * back down: each engine must be reached in order, shown by its own name, its bar at its place; exits 1 if not */
+static void click(int knob, int d) { in.enc[knob] = (int16_t)d; run_ms(120); }
+static void modelwalk(void)
+{
+    static const int NTYPE[5] = {16, 13, 9, 24, LXR_NKIND};
+    int v, i, k, bad = 0, total = 0;
+    for (v = 0; v < 5; v++) {                    /* ANALOG TRX EFM PLAITS (engines), LXR (types) */
+        char voice[24], name[24], seen[32][24];
+        int n = NTYPE[v], snd, bip;
+        for (k = 0; k < 12; k++) click(E_K1, -1);
+        for (k = 0; k < 4 + v; k++) click(E_K1, 1);
+        for (k = 0; k < 30; k++) click(E_K2, -1);
+        snd = CH[Q.cur].last.snd & 3;
+        lab_text(Q.cur, snd, 0, voice, sizeof voice);
+        printf("%-7s %2d:", voice, n);
+        for (i = 0; i < 2 * n - 1; i++) {
+            int at = i < n ? i : 2 * n - 2 - i;  /* up, then down again */
+            float frac;
+            snd = CH[Q.cur].last.snd & 3;
+            lab_text(Q.cur, snd, 1, name, sizeof name);
+            frac = lab_frac(Q.cur, snd, 1, &bip);
+            if (v < 4 && lab_model(KIT(Q.cur, snd).p) != hort_cat_model(v, at)) { printf(" [place %d: wrong engine %s]", at, name); bad++; }
+            if (fabs((double)frac - (double)at / (n - 1)) > 0.001) { printf(" [%s: bar %.2f, not %.2f]", name, (double)frac, (double)at / (n - 1)); bad++; }
+            if (i < n) {
+                for (k = 0; k < i; k++) if (!strcmp(seen[k], name)) { printf(" [%s twice]", name); bad++; }
+                snprintf(seen[i], sizeof seen[i], "%s", name);
+                printf(" %s", name);
+                total++;
+            } else if (strcmp(seen[at], name)) { printf(" [down: %s where %s was]", name, seen[at]); bad++; }
+            click(E_K2, i < n - 1 ? 1 : -1);
+        }
+        printf("\n");
+    }
+    printf("modelwalk: %d reached, %d problems\n", total, bad);
+    if (bad) exit(1);
+}
+
+/* presetwalk: the preset knob a click at a time from the first factory sound all the way round the list: it must come
+ * back to the start, no sound met twice on the way (one name and voice: what the list tells sounds apart by); exits 1 if not */
+static void presetwalk(int expect)
+{
+    static char seen[2048][NAME_N + 4];
+    char at[NAME_N + 4];
+    int n = 0, k, snd = CH[Q.cur].last.snd & 3, bad = 0, lxr = 0;
+    KIT(Q.cur, snd) = lab_factory(0);
+    do {
+        snprintf(seen[n], sizeof seen[n], "%s/%d", KIT(Q.cur, snd).name, (int)(KIT(Q.cur, snd).p[0] + 0.5f));
+        lxr += (int)(KIT(Q.cur, snd).p[0] + 0.5f) == PL_LXR;
+        n++;
+        in.enc[E_PRESETS] = 1;
+        run_ms(20);
+        snprintf(at, sizeof at, "%s/%d", KIT(Q.cur, snd).name, (int)(KIT(Q.cur, snd).p[0] + 0.5f));
+        for (k = 1; k < n; k++) if (!strcmp(seen[k], at)) { printf("[%s again after %d] ", seen[k], n); bad = 1; break; }
+    } while (!bad && n < 2047 && strcmp(at, seen[0]));
+    printf("presetwalk: %d sounds, %d of them LXR, %s\n", n, lxr, !bad && lxr == expect ? "ok" : "WRONG");
+    if (bad || lxr != expect) exit(1);
 }
 
 int main(int argc, char **argv)
@@ -363,7 +439,12 @@ int main(int argc, char **argv)
                    (double)seq_ext_bpm(), cnt ? sum / cnt / SR * 1000.0 : 0.0, mx / SR * 1000.0, cnt);
             if (a[0] && mx / SR * 1000.0 > atof(a)) { printf("xcheck: FAIL, more than %s ms off\n", a); return 1; }   /* xcheck MS: a limit */
         }
-        else if (!strcmp(cmd, "shot")) shot(a);
+        else if (!strcmp(cmd, "slides")) {
+            int l;
+            printf("slides:");
+            for (l = 0; l < NLANE; l++) printf(" %d", MX.slide[l]);
+            printf("\n");
+        } else if (!strcmp(cmd, "shot")) shot(a);
         else if (!strcmp(cmd, "wav")) { if (!strcmp(a, "off")) wav_end(); else wav_begin(a); }
         else if (!strcmp(cmd, "flash") && !strcmp(a, "save")) {
             FILE *ff = fopen(b, "wb");
@@ -379,6 +460,95 @@ int main(int argc, char **argv)
             printf("slot %d track %d: %s len=%d 1/%d\n", Q.cur_slot + 1, t, row, S.pat[Q.cur_slot].t[t].len, trk_note(&S.pat[Q.cur_slot].t[t]));
         }
         else if (!strcmp(cmd, "hitlog")) hit_log = atoi(a);
+        else if (!strcmp(cmd, "drumleds")) {    /* the drum keys' light every 30 ms for a bar: how often full */
+            static const int KEY[4] = {10, 13, 15, 17};   /* the black keys K S H P */
+            int k, j, on[4] = {0, 0, 0, 0}, mid[4] = {0, 0, 0, 0};
+            for (j = 0; j < 67; j++) {
+                run_ms(30);
+                for (k = 0; k < 4; k++) { on[k] += pl_leds[NBTN + KEY[k]] == LED_ON; mid[k] += pl_leds[NBTN + KEY[k]] == LED_MID; }
+            }
+            printf("drumleds: full %d %d %d %d, half %d %d %d %d\n", on[0], on[1], on[2], on[3], mid[0], mid[1], mid[2], mid[3]);
+        }
+        else if (!strcmp(cmd, "sel")) {          /* the picked lanes; the lights of B S M D and of K S H P (0..) */
+            static const int KEY[8] = {1, 3, 5, 8, 10, 13, 15, 17};
+            static const char *const LN[NLANE] = {"B", "S", "M", "D-K", "D-S", "D-H", "D-P"};
+            static const char *const LV[] = {[LED_OFF] = "off", [LED_GLOW] = "glow", [LED_MID] = "half", [LED_ON] = "LIT", [LED_BREATH] = "breath"};
+            int k;
+            run_ms(34);
+            printf("sel:");
+            for (k = 0; k < NLANE; k++) if (lane_picked(k)) printf(" %s", LN[k]);
+            printf(" | leds");
+            for (k = 0; k < 8; k++) printf(" %s", LV[pl_leds[NBTN + KEY[k]]]);
+            printf("\n");
+        }
+        else if (!strcmp(cmd, "roles")) {        /* each lane's sound: its role and source */
+            static const char *const LN[NLANE] = {"B", "S", "M", "D-K", "D-S", "D-H", "D-P"};
+            int t;
+            printf("roles:");
+            for (t = 0; t < NLANE; t++) {
+                const sound_t *v = &KIT(lane_trk(t), lane_snd(t));
+                printf(" %s=%s", LN[t], lab_role(v) < 0 ? "-" : lab_role_name(lab_role(v)));
+            }
+            printf(" |");
+            for (t = 0; t < NLANE; t++) {
+                char src[32];
+                lab_source(&KIT(lane_trk(t), lane_snd(t)), src, sizeof src);
+                printf(" %s(%s)", KIT(lane_trk(t), lane_snd(t)).name, src);
+            }
+            printf("\n");
+        }
+        else if (!strcmp(cmd, "allroles")) {     /* hold ARP in every style, N times each: sounds by role, from everywhere */
+            const int was = SET.rnd_style, reps = atoi(a);
+            int st, rr, t, bad = 0, eng = 0;
+            for (st = 0; st < NSTYLES; st++) {
+                SET.rnd_style = (uint8_t)st;
+                for (rr = 0; rr < reps; rr++) {
+                    pattern_clear(Q.cur_slot);
+                    rnd_new_cuts();
+                    rnd_kit();
+                    for (t = 0; t < NLANE; t++) rnd_track((TRK_PERC + t) % NLANE);
+                    for (t = 0; t < NLANE; t++) {
+                        const sound_t *v = &KIT(lane_trk(t), lane_snd(t));
+                        bad += lab_role(v) != (t >= TRK_PERC ? t - TRK_PERC : ROLE_BASS + t);
+                        eng += lab_engine(v->p);
+                    }
+                }
+            }
+            SET.rnd_style = (uint8_t)was;
+            printf("allroles: %d styles, wrong role %d, engines %s\n", NSTYLES, bad, eng ? "yes" : "none");
+        }
+        else if (!strcmp(cmd, "rolecheck")) {    /* every preset has a role; ENV's rolls stay in it, from everywhere */
+            int i, rr, t, bad = 0, none = 0, src[8] = {0};
+            for (i = 0; i < LAB_NF; i++) { sound_t v = lab_factory(i); none += lab_role(&v) < 0; }
+            for (i = 0; i < lxr_preset_count(); i++) { sound_t v = lab_factory(0); lxr_preset_name(i, v.name, NAME_N); v.p[0] = PL_LXR; none += lab_role(&v) < 0; }
+            for (rr = 0; rr < 200; rr++)
+                for (t = 0; t < NLANE; t++) {
+                    char from[32];
+                    const int trk = lane_trk(t), k = lane_snd(t), want = t >= TRK_PERC ? t - TRK_PERC : ROLE_BASS + t;
+                    lab_roll(trk, k);
+                    bad += lab_role(&KIT(trk, k)) != want;
+                    lab_source(&KIT(trk, k), from, sizeof from);
+                    src[from[0] == 'C' ? 0 : from[0] == 'L' ? 1 : 2]++;
+                }
+            printf("rolecheck: no role %d, wrong role %d, classic %s, engines %s\n", none, bad,
+                   src[0] ? "yes" : "none", src[2] ? "yes" : "none");
+            printf("rolecheck lxr: %d\n", src[1]);
+        }
+        else if (!strcmp(cmd, "rtbusy")) rt_busy = atoi(a);
+        else if (!strcmp(cmd, "subtrip")) {     /* every sub-sequence, with every ratchet, through a save and a load */
+            static uint8_t sb[1 << 14];
+            static const int8_t R[5] = {1, 2, 3, 4, 6};
+            int c, r, bad = 0;
+            for (r = 0; r < 5; r++)
+                for (c = 0; c < NSUBS; c++) {
+                    step_t *st = &S.pat[0].t[0].s[0];
+                    int len;
+                    *st = step_default(0); st->rat = R[r]; cond_set(st, c);
+                    len = store_song_encode(sb, sizeof sb);
+                    if (len < 0 || store_song_decode(sb, len) || cond_index(st) != c || st->rat != R[r] || !st->on) bad++;
+                }
+            printf("subtrip: %d saves, %d wrong\n", 5 * NSUBS, bad);
+        }
         else if (!strcmp(cmd, "songtrip")) {     /* the song out to bytes and back in (what a save and a load do) */
             static uint8_t sb[1 << 17];
             int len = store_song_encode(sb, (int)sizeof sb), r = len > 0 ? store_song_decode(sb, len) : -2;
@@ -428,31 +598,22 @@ int main(int argc, char **argv)
             else { for (i = 0; i < 16; i++) ok += ui_kit_in(i, kb[i], kn[i]); ui_kit_in_done(); }
             printf("%s %d bytes a sound%s\n", cmd, kn[0], cmd[3] == 'l' ? (ok == 16 ? ", 16 taken" : ", not all taken") : "");
         }
-        else if (!strcmp(cmd, "rollsyn")) {  /* rollsyn [0|1]: roll everything (2.2) until P has a synth (1) or not (0) */
-            int want = a[0] ? atoi(a) : 1, nr, tk;
-            for (nr = 0; nr < 200; nr++) {
-                rnd_new_cuts(); rnd_kit(-1);
-                for (tk = 0; tk < NTRK; tk++) rnd_track(tk);
-                if (lab_synth(KIT(3, 0).p) == want) break;
-            }
-            printf("rolled %d x\n", nr + 1);
+        else if (!strcmp(cmd, "rollsyn")) {  /* roll everything: synths on B S M, drums on D's parts */
+            int tk;
+            rnd_new_cuts(); rnd_kit();
+            for (tk = 0; tk < NLANE; tk++) rnd_track((TRK_PERC + tk) % NLANE);
+            printf("rolled\n");
         }
-        else if (!strcmp(cmd, "syn")) {      /* P's line: the sound, the key, each note's pitch / gate / bend */
-            int i;
-            const track_t *tr = &S.pat[Q.cur_slot].t[3];
-            printf("%-8s %-8s key %+d len %2d |", style_name(SET.rnd_style), lab_synth(KIT(3, 0).p) ? KIT(3, 0).name : "(perc)",
-                   SHAPE(3, 0).tune, tr->len);
-            for (i = 0; i < 16; i++) { const step_t *x = &tr->s[i]; if (x->on) printf(" %d:%+d/%d/%d", i, x->pit, x->len, x->bnd); }
-            printf("\n");
-        }
-        else if (!strcmp(cmd, "tonal")) {    /* every track: its sound, length, clock, each note's pitch / gate (2.2) */
+        else if (!strcmp(cmd, "syn") || !strcmp(cmd, "tonal")) {    /* every lane: its sound, key, length, clock, notes */
             int i, t;
             printf("%s\n", style_name(SET.rnd_style));
-            for (t = 0; t < NTRK; t++) {
+            for (t = 0; t < NLANE; t++) {
                 const track_t *tr = &S.pat[Q.cur_slot].t[t];
-                printf("  %c %-8s%s key %+d len %2d /%d |", "KSHP"[t], KIT(t, 0).name, lab_synth(KIT(t, 0).p) ? "" : " !drum",
-                       SHAPE(t, 0).tune, tr->len, trk_div(tr));
-                for (i = 0; i < 16; i++) { const step_t *x = &tr->s[i]; if (x->on) printf(" %d:%+d/%d%s", i, x->pit, x->len, x->met == 2 ? (x->mph ? "b" : "a") : ""); }
+                const int trk = lane_trk(t), k = t >= TRK_PERC ? t - TRK_PERC : 0;
+                static const char *const LN[NLANE] = {"B", "S", "M", "D-K", "D-S", "D-H", "D-P"};
+                printf("  %-3s %-9s %-5s key %+d len %2d /%d |", LN[t], KIT(trk, k).name, lab_synth(KIT(trk, k).p) || lab_role(&KIT(trk, k)) >= ROLE_BASS ? "synth" : "drum",
+                       SHAPE(trk, k).tune, tr->len, trk_div(tr));
+                for (i = 0; i < 16; i++) { const step_t *x = &tr->s[i]; if (x->on) printf(" %d:%+d/%d%s", i, x->pit, x->len, x->met == 2 ? (x->mph == 2 ? "b" : "a") : ""); }
                 printf("\n");
             }
         }
@@ -477,18 +638,20 @@ int main(int argc, char **argv)
             ui_notes_in((uint8_t)strtol(a, 0, 16), (uint8_t)atoi(b), (uint8_t)atoi(arg3));
             printf("note %s %s %s -> last %d %d %d sel %c\n", a, b, arg3, notes_last[0], notes_last[1], notes_last[2], "KSHP"[Q.cur]);
         }
-        else if (!strcmp(cmd, "lfo")) { int k; for (k = 0; k < NLFO; k++) printf("lfo %d: shape %d rate %d tgt %d dep %d\n", k, S.lfo[k].shape, S.lfo[k].rate, S.lfo[k].tgt, S.lfo[k].dep); }
+        else if (!strcmp(cmd, "lfo")) { int k; for (k = 0; k < NLFOS; k++) if (k < NLFO || S.lfo[k].tgt) printf("lfo %d: shape %d rate %d tgt %d dep %d\n", k, S.lfo[k].shape, S.lfo[k].rate, S.lfo[k].tgt, S.lfo[k].dep); }
         else if (!strcmp(cmd, "stepv")) {        /* the current track's notes: step:vol/pitch/delay/pan */
             int i, t = a[0] ? atoi(a) : Q.cur;
             printf("track %d:", t);
             for (i = 0; i < 16; i++) {
                 const step_t *st = &S.pat[Q.cur_slot].t[t].s[i];
                 if (st->on) printf(" %d:%d/%d/%d/%d", i + 1, st->vol, st->pit, st->dly, st->pan);
+                if (st->on && st->met > 1) { char m[5]; sub_text(st, m); printf("%s", m); }
             }
             printf("\n");
         }
         else if (!strcmp(cmd, "setstep")) {      /* setstep T I [SND]: a default note on track T (0..3), step I (0..15) of the pattern in use */
-            step_t *st = &S.pat[Q.cur_slot].t[atoi(a) & 3].s[atoi(b) & 15];
+            const int lane = (atoi(a) & 3) == TRK_PERC ? TRK_PERC + (n >= 4 ? atoi(arg3) & 3 : 0) : atoi(a) & 3;
+            step_t *st = &S.pat[Q.cur_slot].t[lane].s[atoi(b) & 15];
             *st = step_default(atoi(a) & 3);
             if (n >= 4) st->snd = (int8_t)(atoi(arg3) & 3);
             if (n >= 5) st->pit = (int8_t)atoi(arg4);
@@ -497,17 +660,38 @@ int main(int argc, char **argv)
             int f;
             char *u;
             for (u = arg3; *u; u++) if (*u == '_') *u = ' ';   /* sub_bass: "sub bass" */
-            for (f = 0; f < LAB_NF; f++) if (!strcmp(LAB_F[f].name, arg3)) break;
+            for (f = 0; f < LAB_NF; f++) if (!strcmp(lab_f(f).name, arg3)) break;
             if (f < LAB_NF) { KIT(atoi(a) & 3, atoi(b) & 3) = lab_factory(f); kit_send_all(); }
             else printf("no sound %s\n", arg3);
+        }
+        else if (!strcmp(cmd, "envv")) {         /* the Filter and ADSR pages' eight values of the current sound */
+            const sound_t *v = &KIT(Q.cur, CH[Q.cur].last.snd & 3);
+            int e;
+            printf("env %s:", v->name);
+            for (e = 0; e < 8; e++) { char t[20]; env_text(v, e, t, sizeof t); printf(" %s", t); }
+            printf("\n");
+        }
+        else if (!strcmp(cmd, "env2v")) {        /* the Filter 2 page's four */
+            const sound_t *v = &KIT(Q.cur, CH[Q.cur].last.snd & 3);
+            int e;
+            printf("env2 %s:", v->name);
+            for (e = EV_CUT2; e <= EV_ENV2; e++) { char t[20]; env_text(v, e, t, sizeof t); printf(" %s", t); }
+            printf("\n");
+        }
+        else if (!strcmp(cmd, "env3v")) {        /* the ENV 2 page's four */
+            const sound_t *v = &KIT(Q.cur, CH[Q.cur].last.snd & 3);
+            int e;
+            printf("env3 %s:", v->name);
+            for (e = EV_E2ATK; e <= EV_E2DEST; e++) { char t[20]; env_text(v, e, t, sizeof t); printf(" %s", t); }
+            printf("\n");
         }
         else if (!strcmp(cmd, "fill")) {         /* a big song: every step of every pattern, a kit of its own each */
             int nn, t, i, k;
             for (nn = 0; nn < SLOTS; nn++) {
                 S.kown[nn] = 1;
-                for (t = 0; t < NTRK; t++) {
+                for (t = 0; t < NLANE; t++) {
                     for (i = 0; i < 16; i++) { step_t *st = &S.pat[nn].t[t].s[i]; st->on = 1; st->vol = (uint8_t)(1 + (i * 7 + nn) % 7); }
-                    if (nn < 4) for (k = 0; k < 4; k++) S.kit[nn][t][k].p[1] += 0.001f * (float)(nn + 1);
+                    if (nn < 4 && t < NTRK) for (k = 0; k < 4; k++) S.kit[nn][t][k].p[1] += 0.001f * (float)(nn + 1);
                 }
             }
             ui_mark_dirty();
@@ -518,6 +702,8 @@ int main(int argc, char **argv)
             grid_event((uint8_t)(cc ? 0xB0 : on ? 0x90 : 0x80), (uint8_t)d1, (uint8_t)(on ? 127 : 0));
         }
         else if (!strcmp(cmd, "model")) sim_model = atoi(a);
+        else if (!strcmp(cmd, "modelwalk")) modelwalk();
+        else if (!strcmp(cmd, "presetwalk")) presetwalk(lxr_preset_count());
         else if (!strcmp(cmd, "mono")) { sim_model = atoi(a) ? 4 : 0; sim_cols = atoi(a); memset(mono_lv, 0, sizeof mono_lv); mono_sent = 0; }   /* mono 16|8|0: a monome grid of that many columns */
         else if (!strcmp(cmd, "mkey")) grid_mono_key(atoi(a), atoi(b), n >= 4 ? atoi(arg3) : 1);   /* mkey X Y 1|0 */
         else if (!strcmp(cmd, "mdump")) {          /* the grid's levels, a row a line (0..9 a..f), and how many words went out */
@@ -527,17 +713,188 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(cmd, "pad")) grid_event((uint8_t)(atoi(b) ? 0x99 : 0x89), (uint8_t)atoi(a), (uint8_t)(atoi(b) ? (n >= 4 ? atoi(arg3) : 100) : 0));   /* pad NOTE 1|0, ch 10 */
         else if (!strcmp(cmd, "lpshot")) lpshot(outdir, a);
-        else if (!strcmp(cmd, "song")) { int k; printf("song"); for (k = 0; k < SLOTS; k++) printf(" %d", S.song[k]); printf(" | page %d\n", U.page); }
+        else if (!strcmp(cmd, "song")) {          /* the rows: pattern x repeats, /mutes in hex; the selected one starred */
+            int k; printf("song");
+            for (k = 0; k < S.list.n; k++) printf(" %s%dx%d/%02x", k == U.sel_slot ? "*" : "", S.list.row[k].pat + 1, S.list.row[k].rep, S.list.row[k].mute);
+            printf(" | page %d\n", U.page);
+        }
         else if (!strcmp(cmd, "padat")) grid_event(0xA9, (uint8_t)atoi(a), (uint8_t)atoi(b));   /* padat NOTE PRESSURE */
         else if (!strcmp(cmd, "chanat")) grid_event(0xD9, (uint8_t)atoi(a), 0);                    /* chanat PRESSURE */
         else if (!strcmp(cmd, "fxamt")) printf("fxamt %.2f\n", (double)S.fxamt[atoi(a) % NFX]);
         else if (!strcmp(cmd, "cur")) printf("cur track %d\n", Q.cur);                              /* the selected track 0..3 */
         else if (!strcmp(cmd, "fxlive")) { int k; printf("fxlive"); for (k = 0; k < NFX; k++) if (Q.fx_live[k]) printf(" %d", k + 1); printf("\n"); }   /* the punch-ins held now */
+        else if (!strcmp(cmd, "evkey")) {   /* evkey N [AMT [voices]]: B S M lines in the major key on semitone N, 3000
+                                             * bars of evolve: sounding notes outside it, ratchets, a lost bass downbeat,
+                                             * the turnarounds. "voices": B MODAL (its note 0 is E), S a major chord */
+            static const int8_t B[] = {0, -1, -1, -1, -5, -1, -1, -1, 9, -1, -1, -1, -3, -1, -1, -1};
+            static const int8_t C[] = {-1, -1, 4, -1, -1, -1, 7, -1, -1, -1, 5, -1, -1, -1, 4, -1};
+            static const int8_t CH_[] = {-1, -1, 0, -1, -1, -1, 7, -1, -1, -1, 5, -1, -1, -1, 0, -1};
+            static const int8_t M[] = {12, -1, 14, 16, -1, -1, 11, -1, 9, -1, 12, -1, -1, -1, -1, -1};
+            static const uint16_t WANT[5] = {0x922, 0x189, 0xA48, 0x918, 0x8A4};
+            const int up = atoi(a), voices = n > 3 && arg3[0] == 'v';
+            const int amt = b[0] ? atoi(b) : 100;
+            const int8_t *L[3] = {B, voices ? CH_ : C, M};
+            int t, k, x, bar, out = 0, rats = 0, root = 0, moved = 0, added = 0, tri = 0, trane = 0, subbad = 0, off[3];
+            int unshared = 0, landed = 0;
+            const track_t *tr;
+            pattern_clear(Q.cur_slot);
+            for (t = 0; t < 3; t++) {
+                float *p = KIT(t, 0).p;
+                const int e = voices && t == 0 ? 12 : voices && t == 1 ? 6 : 0;   /* MODAL, CHORD, VA */
+                SHAPE(t, 0).tune = 0;
+                p[0] = 4; p[1] = (float)(HORT_PLAITS + e); p[2] = 0; p[4] = e == 6 ? 120.0f : 64.0f;
+                off[t] = e == 12 ? 4 : 0;
+                for (k = 0; k < STEPS; k++)
+                    if (L[t][k] != -1) {          /* (-1: a rest; the lines have no B below) */
+                        step_t *st = &S.pat[Q.cur_slot].t[t].s[k];
+                        *st = step_default(0);
+                        st->pit = (int8_t)(L[t][k] + up - off[t]);
+                    }
+            }
+            memset(Q.ev, 0, sizeof Q.ev);
+            Q.ev_amt = amt; Q.ev_every = 0;
+            for (bar = 1; bar <= 3000; bar++) {
+                ev_bar((uint32_t)bar);
+                Q.ev_fill = 0;
+                tri += Q.ev_sub == 1; trane += Q.ev_sub == 2;
+                for (t = 0; t < 3; t++) {
+                    tr = &S.pat[Q.cur_slot].t[t];
+                    for (k = 0; k < STEPS; k++) {
+                        const step_t *e = ev_step(t, tr, k, STEPS);
+                        const int turn = Q.ev_sub == 1 ? k >= 12 : Q.ev_sub == 2 ? k >= 8 : 0;
+                        const int ci = Q.ev_sub == 2 ? 1 + (k - 8) / 2 : 0;
+                        const int wide = Q.ev_sub == 2 ? 2 : 4, from = Q.ev_sub == 2 ? k & ~1 : 12;
+                        unsigned held = 0, mine = 0;
+                        int l, q;
+                        if (!t && !k && (!e || !e->on || e->pit != tr->s[0].pit)) root++;
+                        if (turn)                          /* the original chord here, from the tonic */
+                            for (l = 0; l < 3; l++) {
+                                const track_t *o = &S.pat[Q.cur_slot].t[l];
+                                unsigned h = 0;
+                                for (q = from; q < from + wide; q++)
+                                    if (o->s[q].on) for (x = 0; x < (voices && l == 1 ? 3 : 1); x++)
+                                        h |= 1u << (((o->s[q].pit + off[l] + (x == 1 ? 4 : x == 2 ? 7 : 0) - up) % 12 + 12) % 12);
+                                for (q = from + STEPS - 1; !h && q > from; q--)
+                                    if (o->s[q % STEPS].on) for (x = 0; x < (voices && l == 1 ? 3 : 1); x++)
+                                        h |= 1u << (((o->s[q % STEPS].pit + off[l] + (x == 1 ? 4 : x == 2 ? 7 : 0) - up) % 12 + 12) % 12);
+                                held |= h;
+                            }
+                        if (e && e->on && tr->s[k].on && e->pit != tr->s[k].pit) {
+                            int first = 0;
+                            while (!tr->s[first].on) first++;
+                            if (k == first && !turn) landed++;
+                        }
+                        if (!e || !e->on) continue;
+                        for (x = 0; x < (voices && t == 1 ? 3 : 1); x++) {
+                            const int rel = ((e->pit + off[t] + (x == 1 ? 4 : x == 2 ? 7 : 0) - up) % 12 + 12) % 12;
+                            mine |= 1u << rel;
+                            if (turn && (WANT[ci] & held)) { if (!((WANT[ci] >> rel) & 1)) subbad++; }
+                            else if (!((0xAB5 >> rel) & 1)) out++;
+                        }
+                        if (turn && (WANT[ci] & held) && t && !(voices && t == 1) && !(mine & WANT[ci] & held)) unshared++;
+                        if (turn && !(WANT[ci] & held) && tr->s[k].on && Q.ev[t][k].op == 0 && e->pit != tr->s[k].pit) unshared++;
+                        if (e->rat > 1) rats++;
+                        if (tr->s[k].on && e->pit != tr->s[k].pit) moved++;
+                        if (!tr->s[k].on) added++;
+                    }
+                }
+            }
+            Q.ev_amt = 0; Q.ev_sub = 0;
+            printf("evkey %d at %d%s: out of key %d, ratchets %d, downbeat lost %d, moved %s, added %s, tritone %s, coltrane %s, wrong in them %d, without a common tone %d, line starts moved %d\n",
+                   up, amt, voices ? " voices" : "", out, rats, root, moved > 20 ? "yes" : "no", added > 20 ? "yes" : "no",
+                   tri ? "yes" : "none", trane ? "yes" : "none", subbad, unshared, landed);
+        }
+        else if (!strcmp(cmd, "subroll")) {   /* subroll: 60 rolls of everything per style: notes with a sub-sequence per
+                                               * lane (B S M K S H P) */
+            const int was = SET.rnd_style;
+            int st, r, l, k;
+            for (st = 0; st < NSTYLES; st++) {
+                int c[NLANE] = {0};
+                SET.rnd_style = (uint8_t)st;
+                for (r = 0; r < 60; r++) {
+                    rnd_new_cuts();
+                    rnd_kit();
+                    for (l = 0; l < NLANE; l++) rnd_track((TRK_PERC + l) % NLANE);
+                    for (l = 0; l < NLANE; l++) {
+                        const track_t *tr = &S.pat[Q.cur_slot].t[l];
+                        for (k = 0; k < (tr->len ? tr->len : STEPS); k++) c[l] += tr->s[k].on && tr->s[k].met > 1;
+                    }
+                }
+                printf("subroll %-9s B%d S%d M%d K%d S%d H%d P%d\n", style_name(st), c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
+            }
+            SET.rnd_style = (uint8_t)was;
+        }
+        else if (!strcmp(cmd, "keyroll")) {   /* keyroll N: every style, 25 times each: B S M rolled one at a time against two
+                                               * lines holding the major scale on semitone N, and rolls of everything with a
+                                               * bass whose voice's note 0 is E: sounding notes outside the one key */
+            const int up = atoi(a), was = SET.rnd_style;
+            int st, r, l, k, x, bad = 0, badall = 0, rolled = 0;
+            for (st = 0; st < NSTYLES; st++) {
+                SET.rnd_style = (uint8_t)st;
+                for (r = 0; r < 25; r++) {
+                    const int lane = r % 3, all = r >= 21;
+                    const int voice[3] = {all || r % 2 ? 12 : 0, lane == 1 && r % 4 < 2 ? 6 : 0, 0};   /* MODAL CHORD VA */
+                    int off[3] = {voice[0] == 12 ? 4 : 0, 0, 0}, n7 = 0;
+                    pattern_clear(Q.cur_slot);
+                    rnd_new_cuts();
+                    rnd_kit();
+                    for (l = 0; l < 3; l++) {
+                        float *p = KIT(l, 0).p;
+                        p[0] = 4; p[1] = (float)(HORT_PLAITS + voice[l]); p[2] = 0; p[4] = voice[l] == 6 ? 120.0f : 64.0f;
+                        SHAPE(l, 0).tune = 0;
+                    }
+                    if (!all)
+                        for (l = 0; l < 3; l++) {
+                            static const int8_t SC[7] = {0, 2, 4, 5, 7, 9, 11};
+                            if (l == lane) continue;
+                            for (k = 0; k < 4 && n7 < 7; k++, n7++) {
+                                step_t *s = &S.pat[Q.cur_slot].t[l].s[k * 4];
+                                *s = step_default(0);
+                                s->pit = (int8_t)(SC[n7] + up - off[l]);
+                            }
+                        }
+                    if (all) for (l = 0; l < NLANE; l++) rnd_track((TRK_PERC + l) % NLANE);
+                    else rnd_track(lane);
+                    for (l = 0; l < 3; l++) {          /* what sounds now (a tonal style swaps in its synths) */
+                        const float *p = KIT(l, 0).p;
+                        const int engine = p[0] > 3.5f && p[0] < 4.5f;
+                        const int hz = !engine && p[1] > 1.0f ? (int)lrintf(12.0f * log2f(p[1] / 440.0f)) + 69 : 0;
+                        off[l] = (engine ? ((int)p[1] - HORT_PLAITS == 12 ? 4 : 0) : hz % 12) + (int)lrintf(SHAPE(l, 0).tune);
+                    }
+                    if (!all) {
+                        for (k = 0; k < STEPS; k++) {
+                            const step_t *s = &S.pat[Q.cur_slot].t[lane].s[k];
+                            if (!s->on) continue;
+                            rolled++;
+                            for (x = 0; x < (voice[lane] == 6 && KIT(lane, 0).p[0] > 3.5f && KIT(lane, 0).p[0] < 4.5f ? 3 : 1); x++)
+                                bad += !((0xAB5 >> ((((s->pit + off[lane] + (x == 1 ? 4 : x == 2 ? 7 : 0) - up) % 12) + 12) % 12)) & 1);
+                        }
+                    } else {
+                        static const uint16_t SCALES[2] = {0xAB5, 0x9AD};
+                        int m, root, least = 1000;
+                        for (m = 0; m < 2; m++)
+                            for (root = 0; root < 12; root++) {
+                                const uint32_t kk = (SCALES[m] << root | SCALES[m] >> (12 - root)) & 0xFFF;
+                                int out = 0;
+                                for (l = 0; l < 3; l++)
+                                    for (k = 0; k < STEPS; k++) {
+                                        const step_t *s = &S.pat[Q.cur_slot].t[l].s[k];
+                                        if (s->on) out += !((kk >> (((s->pit + off[l]) % 12 + 12) % 12)) & 1);
+                                    }
+                                if (out < least) least = out;
+                            }
+                        badall += least;
+                    }
+                }
+            }
+            SET.rnd_style = (uint8_t)was;
+            printf("keyroll %d: notes rolled %s, out of key %d, in rolls of everything %d\n", up, rolled > 500 ? "yes" : "no", bad, badall);
+        }
         else if (!strcmp(cmd, "ev")) {      /* evolve: the changes in force, per track, and the die */
-            int t, k, c[NTRK] = {0};
-            for (t = 0; t < NTRK; t++) for (k = 0; k < STEPS; k++) c[t] += Q.ev[t][k].op != 0;
-            printf("ev amt %d every %d face %d fill %d ops K%d S%d H%d P%d\n", Q.ev_amt, 1 << Q.ev_every, Q.ev_face,
-                   Q.ev_fill, c[0], c[1], c[2], c[3]);
+            int t, k, c[NLANE] = {0};
+            for (t = 0; t < NLANE; t++) for (k = 0; k < STEPS; k++) c[t] += Q.ev[t][k].op != 0;
+            printf("ev amt %d every %d face %d fill %d ops B%d S%d M%d DK%d DS%d DH%d DP%d\n", Q.ev_amt, 1 << Q.ev_every, Q.ev_face,
+                   Q.ev_fill, c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
         }
         else if (!strcmp(cmd, "touch")) { if (a[0] == '-' || n < 3) touch(-1, 0); else touch(atoi(a), atoi(b)); }
         else if (!strcmp(cmd, "pal")) { palette = atoi(a) % PL_NPAL; invert = atoi(b) & 1; }   /* look only (no UI): pal INDEX INVERT */
@@ -558,15 +915,20 @@ int main(int argc, char **argv)
             for (t = 0; t < 4; t++) printf(" %d", CH[t].pos);
             printf(" tick%%16=%u\n", Q.tick_count % 16u);
         }
-        else if (!strcmp(cmd, "songmode")) { /* song mode: on, position, the pattern playing, the song */
-            int sn;
-            printf("song on=%d pos=%d slot=%d song=", S.song_on, Q.song_pos, Q.cur_slot + 1);
-            for (sn = 0; sn < SLOTS; sn++) printf("%d%s", S.song[sn], sn < SLOTS - 1 ? "," : "\n");
+        else if (!strcmp(cmd, "songmode")) { /* song mode: on, the playing row and time through, the pattern, mutes */
+            printf("song on=%d row=%d play=%d slot=%d mutes=%d%d%d%d/%x\n", S.song_on, song_row_playing() + 1,
+                   Q.song_play, Q.cur_slot + 1, CH[0].mute, CH[1].mute, CH[2].mute, CH[3].mute, CH[3].smute);
         }
+        else if (!strcmp(cmd, "plock")) {       /* plock LANE STEP TGT VAL, without playing anything; TGT "sound": VAL a preset */
+            if (!strcmp(arg3, "sound")) lk_set_sound(Q.cur_slot, atoi(a), atoi(b) - 1, atoi(arg4));
+            else lk_set(Q.cur_slot, atoi(a), atoi(b) - 1, atoi(arg3), atoi(arg4));
+        }
+        else if (!strcmp(cmd, "locks")) print_locks();
         else if (!strcmp(cmd, "tmix")) {     /* the track mixer: level pan drive reverb, K S H P */
             int c;
             printf("tmix");
-            for (c = 0; c < NTRK; c++) printf(" %c=%d/%d/%d/%d", "KSHP"[c], S.tmix[c].lev, S.tmix[c].pan, S.tmix[c].drive, S.tmix[c].verb);
+            for (c = 0; c < NTRK; c++) printf(" %c=%d/%d/%d/%d%s", TRK_LETTERS[c], MX.tmix[c].lev, MX.tmix[c].pan, MX.tmix[c].drive, MX.tmix[c].verb, MX.tmix[c].dly ? "+dly" : "");
+            for (c = 0; c < 4; c++) printf(" D-%c=%d/%d/%d/%d", PART_LETTERS[c], MX.pmix[c].lev, MX.pmix[c].pan, MX.pmix[c].drive, MX.pmix[c].verb);
             printf("\n");
         }
         else if (!strcmp(cmd, "stat")) printf("t=%u playing=%d page=%d slot=%d bpm=%d peak=%.3f erases=%d play_erases=%d rt=%d bg=%d dirty=%d toast='%s'\n", ms, Q.playing, U.page,

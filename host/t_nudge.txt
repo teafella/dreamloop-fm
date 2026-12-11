@@ -1,0 +1,25 @@
+# a step held + OCT- / OCT+ nudges its note both ways; early notes really sound early
+wait 4600
+tap w5
+wait 200
+down w5
+tap OCT-
+tap OCT-
+tap OCT-
+up w5
+stepv 0
+shot nudge_step
+down w9
+tap OCT+
+tap OCT+
+up w9
+stepv 0
+tap OCT+
+wait 300
+shot nudge_groove_pre
+songtrip
+echo --- after a save and a load
+stepv 0
+tap PLAY
+hitlog 12
+wait 2300

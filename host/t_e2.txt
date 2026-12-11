@@ -1,0 +1,37 @@
+# envelope 2: each voice's own (noise, filter, pitch) where it is its usual place, rerouted, saved and loaded
+wait 4600
+tap S
+setsnd 1 0 rubber
+tap w1
+tap ENV
+tap ENV
+tap ENV
+tap ENV
+echo --- a synth: its filter envelope
+env3v
+shot e2syn
+turn K4 1
+turn K4 1
+turn K4 1
+turn K4 1
+turn K1 5
+turn K2 -5
+turn K3 -20
+echo --- sent to the pitch
+env3v
+down w1
+turn K3 5
+up w1
+locks
+songtrip
+echo --- after save and load
+env3v
+locks
+tap K
+tap w1
+echo --- a classic drum: the noise's envelope
+env3v
+turn K2 5
+turn K3 5
+env3v
+shot e2drum

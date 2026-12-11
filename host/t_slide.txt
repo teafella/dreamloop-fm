@@ -1,0 +1,19 @@
+# TRACKS knob 3: a slide per lane (all drums picked: the four), kept in the song
+wait 4600
+tap HOME
+wait 100
+turn K3 5
+slides
+tap S
+turn K3 10
+slides
+tap P
+tap P
+turn K3 3
+slides
+wait 3500
+shot slide_page
+songtrip
+slides
+turn K3 -30
+slides

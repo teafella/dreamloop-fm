@@ -1,0 +1,7 @@
+# every engine and LXR type is reachable from the Edit page's knobs, in order (see modelwalk in sim.c)
+wait 4600
+tap K
+tap EDIT
+wait 300
+modelwalk
+presetwalk

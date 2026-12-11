@@ -1,0 +1,3 @@
+flash load /tmp/savestop.img
+wait 5000
+steps

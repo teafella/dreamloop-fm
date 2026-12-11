@@ -1,0 +1,70 @@
+# the drums' own LFOs (the LFO page, a drum key): Kick's on LEVEL changes only the kick's hits; D's changes
+# kick and snare; a save and a load keep them; MUTE + a drum key still mutes
+wait 4600
+tap S1
+tap w1
+tap w3
+tap w5
+tap w7
+tap S2
+tap w1
+tap w3
+tap w5
+tap w7
+tap LFO
+wait 300
+wait 2500
+shot ld_page
+tap S1
+wait 300
+turn K1 1
+wait 100
+turn K2 2
+wait 100
+turn K4 10
+wait 300
+shot ld_kick
+wait 2000
+shot ld_rest
+# held: the snare's, without picking it
+down S2
+wait 100
+turn K1 2
+wait 300
+shot ld_hold
+up S2
+wait 300
+shot ld_after
+lfo
+down S2
+turn K1 -2
+up S2
+tap S1
+echo --- kick only
+lfo
+hitlog 40
+tap PLAY
+wait 2100
+tap PLAY
+hitlog 0
+songtrip
+lfo
+down MUTE
+tap S2
+up MUTE
+wait 300
+shot ld_mute
+down MUTE
+tap S2
+up MUTE
+tap LFO
+wait 300
+shot ld_groove
+# no solo: the mute key held long mutes like a tap
+tap S1
+tap K
+down MUTE
+wait 900
+up MUTE
+wait 300
+shot ld_held

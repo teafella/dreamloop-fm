@@ -1,0 +1,90 @@
+# every VOICE kind and the LXR's pages: VOICE up to LXR, its pages, TYPE, a setting, the preset knob, EDIT held to
+# walk back, the dice, a song round trip, playing
+wait 4600
+tap K
+tap EDIT
+wait 300
+shot v_drum
+turn K1 4
+wait 200
+shot v_analog
+turn K1 1
+wait 200
+shot v_trx
+turn K1 1
+wait 200
+shot v_efm
+turn K1 1
+wait 200
+shot v_plaits
+turn K2 23
+wait 200
+shot v_chip
+tap EDIT
+wait 200
+shot v_plaits2
+down EDIT
+wait 100
+turn K1 -3
+wait 100
+up EDIT
+turn K1 1
+wait 300
+shot v_lxr
+tap EDIT
+wait 150
+shot v_lxr2
+tap EDIT
+wait 150
+shot v_lxr3
+tap EDIT
+wait 150
+shot v_lxr4
+tap EDIT
+wait 150
+shot v_lxr5
+tap EDIT
+wait 150
+shot v_lxr6
+tap EDIT
+wait 150
+shot v_lxr7
+tap EDIT
+wait 150
+shot v_lxr8
+tap EDIT
+wait 150
+shot v_lxr9
+tap EDIT
+wait 150
+shot v_lxr10
+echo --- the preset knob steps through the kits' drums
+turn PRESETS 1
+wait 400
+shot v_preset
+kitdump
+setstep 0 0 0
+setstep 0 8 0
+setstep 1 4 0
+setstep 2 2 0
+setstep 2 6 1
+setstep 3 10 0
+down EDIT
+wait 100
+turn K1 -20
+wait 100
+up EDIT
+turn K2 3
+wait 200
+shot v_lxrhat
+turn K2 1
+tap EDIT
+wait 100
+turn K3 5
+wait 200
+shot v_lxredit
+songtrip
+tap PLAY
+wait 4000
+shot v_play
+tap PLAY

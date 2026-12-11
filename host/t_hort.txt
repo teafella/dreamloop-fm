@@ -1,0 +1,64 @@
+# engine voices (Hortator's drum engines): presets into the kit, the edit pages, MODEL and VOICE, the dice,
+# browsing, a song round trip, playing
+wait 4600
+setsnd 0 0 subthump
+setsnd 1 0 roomclap
+setsnd 2 0 noisehat
+setsnd 3 0 squelch
+setstep 0 0 0
+setstep 0 8 0
+setstep 1 4 0
+setstep 2 2 0
+setstep 2 6 0
+setstep 3 0 0 -12
+setstep 3 1 0 -12
+setstep 3 6 0 0
+tap K
+tap EDIT
+wait 300
+shot hort_engine
+tap EDIT
+wait 200
+shot hort_more
+tap EDIT
+wait 200
+shot hort_extra
+tap EDIT
+wait 200
+shot hort_out
+tap EDIT
+wait 200
+echo --- MODEL: the next engine
+turn K2 1
+wait 300
+shot hort_model
+echo --- VOICE down to synth and back up to engine
+turn K1 -1
+wait 200
+turn K1 1
+wait 300
+shot hort_voice
+echo --- the sound's dice, three times
+tap ENV
+wait 200
+tap ENV
+tap ENV
+tap ENV
+wait 200
+shot hort_dice
+echo --- browsing past the end of the classic sounds
+tap P
+turn PRESETS 3
+wait 200
+shot hort_browse
+wait 3000
+kits
+songtrip
+kits
+tap PLAY
+hitlog 8
+wait 2200
+tap PLAY
+tap HOME
+wait 200
+shot hort_steps

@@ -4,6 +4,7 @@
  * factory sounds) and a sound shape (tune, decay and tone ranges). Transcribed from main.lua.
  * 1.1: ratchets per style, the CLICKS style (hard edits, blips that leap an octave), kick tails that fit
  * the gap to the next kick (hip hop, trap, clicks). */
+#include "pl_plaits.h"
 #include "pl_app.h"
 #include "pl_port.h"
 
@@ -227,23 +228,22 @@ static int find_factory(const char *name)
 {
     int n;
     for (n = 0; n < LAB_NF; n++)
-        if (pl_streq(LAB_F[n].name, name)) return n;
+        if (pl_streq(lab_f(n).name, name)) return n;
     return -1;
 }
 static int find_synth(const char *name)          /* a synth preset by name ("bell" is also a drum) */
 {
     int n;
     for (n = 0; n < LAB_NF; n++)
-        if (LAB_F[n].fam == 'T' && pl_streq(LAB_F[n].name, name)) return n;
+        if (lab_f(n).fam == 'T' && pl_streq(lab_f(n).name, name)) return n;
     return find_factory(name);
 }
 
 /* ------------------------------------------------------------ synth lines (2.2)
- * Now and then a roll of everything puts a synth on P (its slot 1; slot 2 a brighter take of it, the morph
- * target; slots 3 and 4 stay the style's percussion). Each style has a few recipes a producer would reach for:
- * a role (what the line does in the groove), a preset, how it is voiced, and the scale. The line is written
- * against the kick that was just rolled, and the gates fit the gaps at the tempo. One key per pattern (the
- * slot's TUNE), so a roll of P alone writes a new line in the same key. */
+ * B gets a bass, S chords or stabs, M a melody; D's parts are the drums (see roll_drum). Each style has a few
+ * recipes a producer would reach for: a part (what the line does in the groove), a preset, how it is voiced, and
+ * the scale. The line is written against the kick on D-K, and the gates fit the gaps at the tempo. One key per
+ * pattern (every slot's TUNE) and one scale (the bass recipe's), so a roll of one track still fits the others. */
 enum { R_OFFBASS, R_KICKBASS, R_ACID, R_STAB, R_LEAD, R_ARP, R_PAD, R_REESE, R_EUCLID, R_SKANK };
 enum { SC_MINOR, SC_DORIAN, SC_PHRYG, SC_PENT, SC_HMINOR, SC_MAJOR, SC_LYDIAN, SC_MIXO, SC_MAJPENT };
 static const int8_t SCALES[9][7] = {
@@ -332,57 +332,69 @@ static const sstyle_t *sstyle(void)
     return 0;
 }
 static int nrecipes(const sstyle_t *ss) { int n = 0; while (n < 4 && ss->r[n].preset) n++; return n; }
-static const srecipe_t *syn_rec;                 /* the recipe of the last roll (a roll of P alone keeps it) */
-
 static float rlerp(const float *r) { return r[0] + (r[1] - r[0]) * rndf(); }
 
-/* a style's recipe into P: the synth in slot 1 and a brighter take of it in slot 2 (the morph target) */
-static int rnd_synth_kit(void)
+/* the three synth tracks: what a recipe does decides whose it is */
+static int part_of(int role)
+{
+    return role == R_OFFBASS || role == R_KICKBASS || role == R_REESE || role == R_ACID ? 0
+         : role == R_STAB || role == R_SKANK || role == R_PAD ? 1 : 2;
+}
+static const srecipe_t PLAIN[3] = {              /* (a style without one for that track) */
+    {R_KICKBASS, SC_MINOR, "rubber", {-3, 5}, 0, {0.8f, 1.2f}, {0.25f, 0.4f}, {0.9f, 1.2f}, 0.1f, -1, 1.1f, 1},
+    {R_STAB, SC_MINOR, "stab", {-2, 5}, 0, {0.8f, 1.2f}, {0.45f, 0.65f}, {0.8f, 1.1f}, 0, -1, 0.7f, 1},
+    {R_LEAD, SC_MINOR, "bell", {-5, 2}, 0, {0.7f, 1}, {0.7f, 0.9f}, {0.6f, 0.9f}, 0, -1, 1.2f, 1},
+};
+static const srecipe_t *syn_rec[3];              /* each track's recipe of the last roll (a roll of one keeps it) */
+static uint8_t syn_sc PL_POOL;                   /* the pattern's scale */
+
+static const srecipe_t *syn_pick(int t)
 {
     const sstyle_t *ss = sstyle();
-    const srecipe_t *r;
-    int n, k, tot = 0, pick, f;
-    if (!ss || rndf() >= ss->p) { syn_rec = 0; return 0; }
-    n = nrecipes(ss);
-    for (k = 0; k < n; k++) tot += ss->r[k].weight;
+    int n = ss ? nrecipes(ss) : 0, k, tot = 0, pick;
+    for (k = 0; k < n; k++) if (part_of(ss->r[k].role) == t) tot += ss->r[k].weight;
+    if (!tot) return &PLAIN[t];
     pick = rnd(0, tot - 1);
-    for (k = 0; k < n - 1 && pick >= ss->r[k].weight; k++) pick -= ss->r[k].weight;
-    r = &ss->r[k];
-    f = find_synth(r->preset);
-    if (f < 0) { syn_rec = 0; return 0; }
-    syn_rec = r;
-    {
-        sound_t a = lab_factory(f), b;
-        float *p = a.p;
-        p[8] = pl_clampf(p[8] * rlerp(r->cut), 40.0f, 16000.0f);
-        p[5] = pl_clampf(rlerp(r->col), 0.0f, 1.0f);
-        p[3] = pl_clampf(p[3] * rlerp(r->dec), 0.02f, 8.0f);
-        p[14] = pl_clampf(p[14] + r->drive, 0.0f, 1.0f);
-        if (r->glide >= 0.0f) p[11] = r->glide;
-        b = a;                                   /* the take it morphs to: open, a little more colour and bite */
-        b.p[8] = pl_clampf(p[8] * 2.2f, 40.0f, 16000.0f);
-        b.p[5] = pl_clampf(p[5] + 0.15f, 0.0f, 1.0f);
-        b.p[14] = pl_clampf(p[14] + 0.15f, 0.0f, 1.0f);
-        b.p[10] = pl_clampf(b.p[10] + 0.5f, -4.0f, 6.0f);
-        KIT(3, 0) = a;
-        KIT(3, 1) = b;
-        k = rnd(r->root[0], r->root[1]);
-        SHAPE(3, 0).tune = SHAPE(3, 1).tune = (int8_t)k;
-        SHAPE(3, 0).dec = SHAPE(3, 1).dec = 0;
-        SHAPE(3, 0).tone = SHAPE(3, 1).tone = 0;
-        SHAPE(3, 0).to = 1; SHAPE(3, 1).to = 0;
+    for (k = 0; k < n; k++) {
+        if (part_of(ss->r[k].role) != t) continue;
+        if (pick < ss->r[k].weight) return &ss->r[k];
+        pick -= ss->r[k].weight;
     }
-    return 1;
+    return &PLAIN[t];
 }
 
-/* the recipe that fits a synth already in P's slot 1 (a roll of P alone): the last one, or one by its name */
-static const srecipe_t *syn_find(void)
+/* track t's four sounds: the recipe's synth, a brighter take (the morph target), another one and a darker take */
+static void syn_kit(int t, int key)
 {
-    const sstyle_t *ss = sstyle();
-    int k;
-    if (syn_rec) return syn_rec;
-    if (ss) for (k = 0; k < nrecipes(ss); k++) if (pl_streq(ss->r[k].preset, KIT(3, 0).name)) return &ss->r[k];
-    return 0;
+    const srecipe_t *r = syn_rec[t] = syn_pick(t), *other = syn_pick(t);
+    int f = find_synth(r->preset), f2 = find_synth(other->preset), slot;
+    sound_t a, b;
+    float *p;
+    if (f < 0) return;
+    if (t == 0) syn_sc = r->scale;
+    a = lab_factory(f);
+    p = a.p;
+    p[8] = pl_clampf(p[8] * rlerp(r->cut), 40.0f, 16000.0f);
+    p[5] = pl_clampf(rlerp(r->col), 0.0f, 1.0f);
+    p[3] = pl_clampf(p[3] * rlerp(r->dec), 0.02f, 8.0f);
+    p[14] = pl_clampf(p[14] + r->drive, 0.0f, 1.0f);
+    if (r->glide >= 0.0f) p[11] = r->glide;
+    for (slot = 0; slot < 4; slot++) {
+        b = slot == 2 && f2 >= 0 ? lab_factory(f2) : a;
+        if (slot == 1) {                         /* open, a little more colour and bite */
+            b.p[8] = pl_clampf(p[8] * 2.2f, 40.0f, 16000.0f);
+            b.p[5] = pl_clampf(p[5] + 0.15f, 0.0f, 1.0f);
+            b.p[14] = pl_clampf(p[14] + 0.15f, 0.0f, 1.0f);
+            b.p[10] = pl_clampf(b.p[10] + 0.5f, -4.0f, 6.0f);
+        } else if (slot == 3) {                  /* darker */
+            b.p[8] = pl_clampf(p[8] * 0.5f, 40.0f, 16000.0f);
+        }
+        KIT(t, slot) = b;
+        SHAPE(t, slot).tune = (int8_t)key;
+        SHAPE(t, slot).dec = 0;
+        SHAPE(t, slot).tone = 0;
+        SHAPE(t, slot).to = (int8_t)(slot ^ 1);
+    }
 }
 
 /* a scale degree (any, also below 0 and past the octave) to semitones */
@@ -399,6 +411,7 @@ static int deg(int scale, int d)
 static int8_t fit_gate(const float *p, int gap, float legato)
 {
     float step_sec = 15.0f / (float)S.bpm, d = p[3], want;
+    if (lab_engine(p) || lab_lxr(p)) return (int8_t)(legato < 1.0f ? 5 : gap > 2 ? 8 : 6);   /* (no seconds to fit) */
     if (legato < 1.0f && gap > 2) gap = 2;         /* short parts stay short however far the next note is */
     want = (float)gap * step_sec * legato * 2.5f;
     return (int8_t)pl_clampi(6 + (int)pl_floorf(pl_log2f(want / d) / pl_log2f(1.3f) + 0.5f), 1, 12);
@@ -407,7 +420,7 @@ static int8_t fit_gate(const float *p, int gap, float legato)
 static int syn_voff;                             /* the part's place in the mix: basses under the kick, bells up */
 static void syn_put(track_t *tr, int s, int pit, int vol, int acc)
 {
-    step_t x = step_default(3);
+    step_t x = step_default(0);
     x.pit = (int8_t)pl_clampi(pit, -24, 24);
     x.vol = (int8_t)pl_clampi(vol + syn_voff, 1, 8);
     x.bnd = (int8_t)(acc ? rnd(6, 8) : rnd(2, 4));  /* a synth's bend: how far the note opens the filter */
@@ -423,9 +436,9 @@ static const char *const LEAD_RH[] = {
     "1000001000100000", "1000000010010000", "0000100000101000", "1000001000000100", "1001000000100000",
 };
 
-static void syn_line(track_t *tr, const srecipe_t *r)
+static void syn_line(track_t *tr, int t, const srecipe_t *r)
 {
-    const track_t *kick = &S.pat[Q.cur_slot].t[0];
+    const track_t *kick = &S.pat[Q.cur_slot].t[TRK_PERC];
     int sc = r->scale, s, len = STEPS, dens = SET.rnd_density, o = r->oct, k;
     for (s = 0; s < STEPS; s++) tr->s[s].on = 0;
     syn_voff = r->role == R_OFFBASS || r->role == R_KICKBASS || r->role == R_REESE || r->role == R_ACID ? -1
@@ -544,7 +557,7 @@ static void syn_line(track_t *tr, const srecipe_t *r)
         for (s = 0; s < len; s++) if (tr->s[s].on) hit[nh++] = s;
         for (h = 0; h < nh; h++) {
             int gap = h < nh - 1 ? hit[h + 1] - hit[h] : hit[0] + len - hit[h];
-            tr->s[hit[h]].len = fit_gate(KIT(3, 0).p, gap, r->legato);
+            tr->s[hit[h]].len = fit_gate(KIT(t, 0).p, gap, r->legato);
         }
     }
 }
@@ -694,6 +707,13 @@ static void tput(track_t *tr, int t, int s, int pit, int vol, int pan)
     tr->s[s] = x;
 }
 
+static int together(const step_t *a, const step_t *b)   /* is there a pass on which both sound? */
+{
+    int k;
+    for (k = 0; k < 12; k++) if (sub_plays(a, k) && sub_plays(b, k)) return 1;
+    return 0;
+}
+
 static void t_gates(track_t *tr, int t, float legato)
 {
     int hit[STEPS], nh = 0, h, s, len = tr->len ? tr->len : STEPS, div = trk_div(tr);
@@ -703,7 +723,7 @@ static void t_gates(track_t *tr, int t, float legato)
         int gap = len, j;
         for (j = 1; j <= nh; j++) {
             const step_t *b = &tr->s[hit[(h + j) % nh]];
-            if (a->met > 1 && b->met > 1 && a->mph != b->mph) continue;
+            if (!together(a, b)) continue;
             gap = ((hit[(h + j) % nh] - hit[h]) % len + len) % len;
             if (!gap) gap = len;
             break;
@@ -810,7 +830,7 @@ static void t_melody(track_t *tr, int t)
             {"10100000", "01010101"}, {"10010000", "01001011"}, {"11000000", "00101001"},
             {"10101000", "01010011"}, {"10000000", "00110101"}, {"01100000", "10011001"}};
         const char *hk = HOOK[rnd(0, 7)], *qa0 = QA[rnd(0, 5)][0], *qa1 = QA[rnd(0, 5)][1];
-        int lift = KIT(t, 0).p[1] < 200.0f ? 12 : 0, lo = rnd(1, 3), span = rnd(4, 5), shape = rnd(0, 3);
+        int lift = lab_synth(KIT(t, 0).p) && KIT(t, 0).p[1] < 200.0f ? 12 : 0, lo = rnd(1, 3), span = rnd(4, 5), shape = rnd(0, 3);
         int pos[8], n = 0, i, d = -99, pd = -99, first;
         for (s = 0; s < 8; s++) if (hk[s] == '1') pos[n++] = s;
         for (i = 0; i < n; i++) {                    /* bar 1, both rounds: a contour, chord tones on the beats */
@@ -830,7 +850,7 @@ static void t_melody(track_t *tr, int t)
             for (k = 0, i = 0; k < 8; k++) if (qa0[k] == '1') {
                 int ld = ++i == m, nq = mel_pick(lo, lo + span + 2, (float)(d + 1 + i), q, qp, c[1], c[1], ld || k % 2 == 0);
                 qp = q; q = nq;
-                mput(tr, t, 8 + k, q, 6, 2, 0, lift);
+                mput(tr, t, 8 + k, q, 6, 2, 1, lift);          /* *- : the first of two passes */
                 last = 8 + k;
             }
             if (last >= 0) tr->s[last].len = 12;
@@ -845,12 +865,12 @@ static void t_melody(track_t *tr, int t)
                 na = ld ? hd + (mel_ok(sc, hd + 1, c[3]) && hd + 1 != a ? 1 : -1)
                         : mel_pick(lo - 1, lo + span + 1, tg, a, ap, c[3], c[3], k % 2 == 0);
                 ap = a; a = na;
-                mput(tr, t, 8 + k, a, k < 4 ? 6 : 5, 2, 1, lift);
+                mput(tr, t, 8 + k, a, k < 4 ? 6 : 5, 2, 2, lift);   /* -* */
             }
         }
         t_gates(tr, t, 1.05f);
         for (s = 8; s < 16; s++)                     /* the question's last note rings into the bar line */
-            if (tr->s[s].on && tr->s[s].met == 2 && tr->s[s].mph == 0 && tr->s[s].len == 12) tr->s[s].len = 9;
+            if (tr->s[s].on && tr->s[s].met == 2 && tr->s[s].mph == 1 && tr->s[s].len == 12) tr->s[s].len = 9;
         break;
     }
     default:                                         /* a counterline above: a long note a bar, now and then */
@@ -858,7 +878,7 @@ static void t_melody(track_t *tr, int t)
         for (b = 0; b < 4; b++) {
             int at = b * 4 + (rnd(0, 1) ? 1 : 2);
             if (rnd(0, 3) == 0) continue;
-            tput(tr, t, at, deg(sc, ctone(sc, c[b], c[b] + (rnd(0, 1) ? 4 : 1), 0)) + (KIT(t, 0).p[1] < 400.0f ? 12 : 0), 3, rnd(-3, 3));
+            tput(tr, t, at, deg(sc, ctone(sc, c[b], c[b] + (rnd(0, 1) ? 4 : 1), 0)) + (lab_synth(KIT(t, 0).p) && KIT(t, 0).p[1] < 400.0f ? 12 : 0), 3, rnd(-3, 3));
             if (rnd(0, 1)) tr->s[at].dly = 4;
         }
         t_gates(tr, t, 1.8f);
@@ -940,12 +960,13 @@ static void t_drone(track_t *tr, int t)
     for (s = 0; s < len; s++) if (tr->s[s].on) tr->s[s].len = 12;   /* as long as it goes */
 }
 
+static int factory_drum(const sound_t *v);
 static void t_track(int t)
 {
     track_t *tr = &S.pat[Q.cur_slot].t[t];
     int s;
     t_harmony(0);
-    if (!lab_synth(KIT(t, 0).p)) {                   /* a drum kit still: this track gets its synths */
+    if (factory_drum(&KIT(t, 0)) >= 0) {             /* a drum still: this track gets its synths */
         t_kit(t, SHAPE(t == 0 ? 1 : 0, 0).tune);
         S.kown[Q.cur_slot] = 1;
         kit_send_slot(Q.cur_slot);
@@ -958,35 +979,147 @@ static void t_track(int t)
     case TS_MINIMAL: t_minimal(tr, t); break;
     default: t_drone(tr, t); break;
     }
-    if (t == NTRK - 1) t_all = 0;                    /* (the roll of everything is through) */
+    if (t == 2) t_all = 0;                           /* (the roll of everything is through) */
 }
 
-static void t_kit_all(int only)
+/* ------------------------------------------------------------ sounds that suit a part */
+
+/* the family of a factory drum preset (0 kick, 1 snare, 2 hat, 3 perc), -1: any other sound. A track or part
+ * holding one of the wrong kind gets a fitting one when it is rolled; sounds chosen or edited by hand stay. */
+static int factory_drum(const sound_t *v)
 {
-    int t, key = only < 0 ? rnd(-5, 6) : SHAPE(only == 0 ? 1 : 0, 0).tune;
-    if (only < 0) { t_harmony(1); t_all = 1; }
-    if (tonal() == TS_DRONE && only < 0) key = rnd(-5, 2);          /* drones sit low */
-    for (t = 0; t < NTRK; t++) if (only < 0 || only == t) t_kit(t, key);
+    int n, k;
+    for (n = 0; n < LAB_NF; n++) {
+        const factory_t f = lab_f(n);
+        if (f.fam == 'T' || !pl_streq(f.name, v->name)) continue;
+        for (k = 0; k < ENG_NPARAM; k++) if (f.p[k] != v->p[k]) break;
+        if (k == ENG_NPARAM) return lab_family(f.fam);
+    }
+    return -1;
 }
 
-void rnd_track(int i)
+/* the style the drum parts follow (the tonal styles have no drums of their own: a plain or a sparse one) */
+static const style_t *drum_style(void)
 {
-    track_t *tr = &S.pat[Q.cur_slot].t[i];
-    const style_t *st = &STYLES[SET.rnd_style % NSTYLES];
+    const char *nm = tonal() == TS_MELODY ? "four" : "ambient";
+    int k;
+    if (!tonal()) return &STYLES[SET.rnd_style % NSTYLES];
+    for (k = 0; k < NSTYLES; k++) if (pl_streq(STYLES[k].name, nm)) return &STYLES[k];
+    return &STYLES[0];
+}
+
+static void drum_sound(int role)         /* D's part: one of the style's sounds for that role */
+{
+    const style_t *st = drum_style();
+    const char *const *pal = st->kit[role][0];
+    int np = pal[2] ? 3 : pal[1] ? 2 : 1, n = find_factory(pal[rnd(0, np - 1)]);
+    shape_t *sh = &SHAPE(TRK_PERC, role);
+    if (n >= 0) KIT(TRK_PERC, role) = lab_factory(n);
+    sh->tune = (int8_t)rnd(st->tune[role][0], st->tune[role][1]);
+    sh->dec = (int8_t)rnd(st->dec[role][0], st->dec[role][1]);
+    sh->tone = (int8_t)rnd(st->tone[0], st->tone[1]);
+    sh->to = (int8_t)((role + 2) & 3);           /* morph: towards another of D's four */
+}
+
+/* Sub-sequences in the style (2.3): after a lane is rolled, some of its notes get one of two patterns of the
+ * style's own (bit k: SUBS[k]). What holds the groove plays every time: a line's first note, the kick on the
+ * beats, the snare's backbeat. The hat and the perc always get at least one. MELODY writes its own. */
+static const struct { const char *style; uint8_t pct; uint32_t pats; } SUBST[] = {
+    {"four", 15, 69636u},        /* *--* ---* -* */
+    {"break", 25, 266246u},       /* *- -* ---* **-* */
+    {"euclid", 25, 120u},      /* *-- -*- --* **- */
+    {"electro", 20, 133126u},     /* *- -* --*- ***- */
+    {"hip hop", 15, 135172u},     /* ---* ***- -* */
+    {"glitch", 45, 1328296u},      /* *-- --* *-* -*-- **-* -*** -**- */
+    {"idm", 45, 631184u},         /* -*- *-* -** *--* **-- --** *-** */
+    {"trap", 20, 167940u},        /* ---* --** ***- -* */
+    {"clicks", 35, 1592u},      /* *-- -*- --* *--- -*-- */
+    {"dnb", 25, 266246u},         /* *- -* ---* **-* */
+    {"dub", 20, 6148u},         /* -* ---* --*- */
+    {"garage", 25, 786438u},      /* *- -* **-* *-** */
+    {"footwork", 30, 131520u},    /* **- *-* -** ***- */
+    {"ambient", 50, 7736u},     /* *--- -*-- --*- ---* *-- -*- --* */
+    {"minimal", 20, 331776u},     /* *--* ---* **-* */
+    {"drone", 20, 106496u},       /* **-- --** *--* */
+};
+
+static void sub_roll(int lane, const char *style)
+{
+    track_t *tr = &S.pat[Q.cur_slot].t[lane];
+    const int len = tr->len ? tr->len : STEPS, role = lane - TRK_PERC;
+    int list[NSUBS], n = 0, two[2], el[STEPS], ne = 0, first = 1, got = 0, k, s;
+    for (k = 0; k < (int)(sizeof SUBST / sizeof SUBST[0]); k++)
+        if (pl_streq(SUBST[k].style, style)) break;
+    if (k == (int)(sizeof SUBST / sizeof SUBST[0])) return;
+    {
+        int c;
+        for (c = 1; c < NSUBS; c++) if ((SUBST[k].pats >> c) & 1u) list[n++] = c;
+    }
+    two[0] = list[rnd(0, n - 1)];
+    two[1] = list[rnd(0, n - 1)];
+    for (s = 0; s < len; s++) {
+        const step_t *x = &tr->s[s];
+        if (!x->on) continue;
+        if (first) { first = 0; continue; }
+        if (x->met > 1 || x->prob < 100 || (role == 0 && s % 4 == 0) || (role == 1 && (s == 4 || s == 12))) continue;
+        el[ne++] = s;
+    }
+    for (s = 0; s < ne; s++)
+        if (rnd(1, 100) <= SUBST[k].pct * (4 + SET.rnd_density) / 8) { cond_set(&tr->s[el[s]], two[rnd(0, 1)]); got = 1; }
+    if (!got && ne && role >= 2) cond_set(&tr->s[el[rnd(0, ne - 1)]], two[0]);
+}
+
+static void roll_drum(int role);
+static void key_fit(int lane);
+static void roll_synth(int t)
+{
+    track_t *tr = &S.pat[Q.cur_slot].t[t];
+    srecipe_t r;
+    int s, swing = STYLES[SET.rnd_style % NSTYLES].swing;
+    if (factory_drum(&KIT(t, 0)) >= 0) {             /* a drum still: this track gets its synths */
+        syn_kit(t, SHAPE(t == 0 ? 1 : 0, 0).tune);
+        S.kown[Q.cur_slot] = 1;
+        kit_send_slot(Q.cur_slot);
+    }
+    if (!syn_rec[t]) syn_rec[t] = syn_pick(t);
+    r = *syn_rec[t];
+    if (t) r.scale = syn_sc;
+    else syn_sc = r.scale;
+    tr->div = 1;
+    syn_line(tr, t, &r);
+    if (swing) for (s = 1; s < STEPS; s += 2) if (tr->s[s].on) tr->s[s].dly = (int8_t)swing;
+}
+
+void rnd_track(int lane)                 /* a lane, by its role */
+{
+    lk_clear_lane(Q.cur_slot, lane);     /* (new notes: no old locks on them) */
+    if (lane >= TRK_PERC) roll_drum(lane - TRK_PERC);
+    else if (tonal()) t_track(lane);
+    else roll_synth(lane);
+    if (lane < TRK_PERC || lane == TRK_PERC + 3) key_fit(lane);   /* B S M and the tuned perc: in key with the rest */
+    sub_roll(lane, lane >= TRK_PERC ? drum_style()->name : style_name(SET.rnd_style % NSTYLES));
+}
+
+static void roll_drum(int i)                    /* i: the role, 0 kick 1 snare 2 hat 3 perc */
+{
+    track_t *tr = &S.pat[Q.cur_slot].t[TRK_PERC + i];
+    const style_t *st = drum_style();
     step_t base = step_default(i);
     int dens = SET.rnd_density, lvl = st->lvl[i], len = STEPS, use_euclid, hits = 0, rot = 0;
-    int nlens = count8(st->lens[i], 4), nsnd = count8(st->snd[i], 3), snd_choice = 0, perc_sound, pitch = 0;
+    int nlens = count8(st->lens[i], 4), pitch = 0;
     int degree = rnd(2, 6) - 1, s;                 /* 0-based into LADDER */
     const char *wstr = st->w[i];
 
-    if (tonal()) { t_track(i); return; }         /* MELODY, MINIMAL, DRONE: synths only (2.2) */
-    if (i == 3 && lab_synth(KIT(3, 0).p)) {        /* a synth on P: a line, not percussion */
-        const srecipe_t *r = syn_find();
-        static const srecipe_t PLAIN = {R_EUCLID, SC_PENT, "", {0, 0}, 0, {1, 1}, {0, 0}, {1, 1}, 0, -1, 1, 1};
-        syn_line(tr, r ? r : &PLAIN);
-        if (st->swing) for (s = 1; s < STEPS; s += 2) if (tr->s[s].on) tr->s[s].dly = st->swing;
-        return;
+    {
+        const int fam = factory_drum(&KIT(TRK_PERC, i));
+        if (fam >= 0 && fam != i) {                  /* the wrong kind of drum for this part */
+            drum_sound(i);
+            S.kown[Q.cur_slot] = 1;
+            kit_send_slot(Q.cur_slot);
+        }
     }
+    base.snd = (int8_t)i;
+    tr->div = 1;
 
     if (nlens && rndf() < st->poly) len = st->lens[i][rnd(0, nlens - 1)];   /* polymeter: hats, perc */
     use_euclid = !st->w[0] || (len != STEPS && i >= 2);
@@ -1001,8 +1134,6 @@ void rnd_track(int i)
         int na = st->alt[i][1] ? 2 : 1;
         wstr = st->alt[i][rnd(0, na - 1)];
     }
-    if (nsnd) snd_choice = st->snd[i][rnd(0, nsnd - 1)];
-    perc_sound = snd_choice ? snd_choice : rnd(1, 4);
 
     for (s = 0; s < STEPS; s++) tr->s[s].on = 0;
     s = 1;
@@ -1015,11 +1146,10 @@ void rnd_track(int i)
         if (rndf() < p) {
             step_t x = base;
             int beat = (s - 1) % 4;
-            if (snd_choice) x.snd = (int8_t)(snd_choice - 1);
             if (i == 2) {                                  /* hi-hat accents */
                 int accent = beat == 2 ? 1 : (beat == 0 ? 0 : -2);
                 x.vol = (int8_t)pl_clampi(base.vol + accent, 1, 8);
-                if (x.snd == 0 && beat == 2 && rndf() < st->ohat) x.snd = 1;
+                if (beat == 2 && rndf() < st->ohat) x.len = 10;         /* an open one: it rings */
                 if (st->wide) x.pan = (int8_t)rnd(-2, 2);
             } else if (w <= 3) {                           /* ghost note */
                 x.vol = (int8_t)pl_clampi(base.vol - rnd(2, 3), 1, 8);
@@ -1033,7 +1163,6 @@ void rnd_track(int i)
                     if (st->octave && rndf() < 0.4f) pitch += 12;   /* blips leap up */
                 }
                 x.pit = (int8_t)pitch;
-                x.snd = (int8_t)(perc_sound - 1);
                 if (st->bend) x.bnd = (int8_t)rnd(-6, 6);
                 if (st->wide) x.pan = (int8_t)rnd(-3, 3);
             }
@@ -1042,7 +1171,7 @@ void rnd_track(int i)
             if (st->jitter && i >= 2 && rndf() < 0.3f) x.dly = (int8_t)rnd(0, st->jitter);
             if (st->short_lo && i >= 1) x.len = (int8_t)rnd(st->short_lo, st->short_hi);
             if (w <= 2 && rndf() < st->vary) {             /* only every 2nd loop */
-                x.met = 2; x.mph = 1;
+                x.met = 2; x.mph = 2;
             } else if (st->chance > 0.0f && w <= 4 && rndf() < st->chance) {
                 static const int8_t CH3[3] = {30, 50, 70};
                 x.prob = CH3[rnd(0, 2)];
@@ -1073,7 +1202,6 @@ void rnd_track(int i)
         int n = rnd(2, 4), k;
         for (k = 0; k < n; k++) {
             step_t x = base;
-            if (snd_choice) x.snd = (int8_t)((k == n - 1) ? 0 : snd_choice - 1);
             x.vol = (int8_t)pl_clampi(base.vol - (n - 1 - k) + lvl, 2, 8);
             x.len = 2;
             x.on = 1;
@@ -1110,8 +1238,9 @@ void rnd_track(int i)
         for (s = 0; s < len; s++) if (tr->s[s].on) hit[nh++] = s;
         for (h = 0; h < nh; h++) {
             step_t *x = &tr->s[hit[h]];
+            if (lab_engine(KIT(TRK_PERC, 0).p) || lab_lxr(KIT(TRK_PERC, 0).p)) continue;   /* (an engine's value 3 is not seconds) */
             int gap = h < nh - 1 ? hit[h + 1] - hit[h] : hit[0] + len - hit[h];
-            float d = KIT(0, x->snd & 3).p[3] * pl_powf(1.2f, (float)SHAPE(0, x->snd & 3).dec);
+            float d = KIT(TRK_PERC, 0).p[3] * pl_powf(1.2f, (float)SHAPE(TRK_PERC, 0).dec);
             float want = (float)gap * step_sec * st->kfit;
             if (d > want)
                 x->len = (int8_t)pl_clampi(6 + (int)pl_floorf(pl_log2f(want / d) / pl_log2f(1.3f) + 0.5f), 1, 6);
@@ -1120,27 +1249,21 @@ void rnd_track(int i)
 }
 
 
-static const int8_t KIT_TO[NTRK][4] = {{2, 3, 0, 1}, {1, 0, 3, 2}, {1, 3, 0, 0}, {2, 3, 0, 1}};
-
-void rnd_kit(int only)                     /* a style's kit: each channel's four slots */
+void rnd_kit(void)                       /* a style's kit: drums on D's parts, synths on B S M */
 {
-    const style_t *st = &STYLES[SET.rnd_style % NSTYLES];
-    int i, slot;
-    if (tonal()) { t_kit_all(only); S.kown[Q.cur_slot] = 1; kit_send_slot(Q.cur_slot); return; }
-    for (i = 0; i < NTRK; i++) {
-        if (only >= 0 && only != i) continue;
-        for (slot = 0; slot < 4; slot++) {
-            const char *const *pal = st->kit[i][slot];
-            int np = pal[2] ? 3 : pal[1] ? 2 : 1, n = find_factory(pal[rnd(0, np - 1)]);
-            shape_t *sh = &SHAPE(i, slot);
-            if (n >= 0) KIT(i, slot) = lab_factory(n);
-            sh->tune = (int8_t)rnd(st->tune[i][0], st->tune[i][1]);
-            sh->dec = (int8_t)rnd(st->dec[i][0], st->dec[i][1]);
-            sh->tone = (int8_t)rnd(st->tone[0], st->tone[1]);
-            sh->to = KIT_TO[i][slot];
-        }
+    int t, key = rnd(-5, 6);
+    if (tonal()) {
+        t_harmony(1); t_all = 1;
+        if (tonal() == TS_DRONE) key = rnd(-5, 2);          /* drones sit low */
+        for (t = 0; t < 3; t++) t_kit(t, key);
+    } else {
+        for (t = 0; t < 3; t++) syn_kit(t, key);
     }
-    if (only < 0) rnd_synth_kit();               /* now and then a synth on P (2.2) */
+    /* the sounds: any preset of each track's and drum's role (the style's synths above set the lines' recipes) */
+    for (t = 0; t < NLANE; t++) {
+        lab_roll(lane_trk(t), lane_snd(t));
+        if (t < TRK_PERC) SHAPE(t, 0).tune = (int8_t)key;
+    }
     S.kown[Q.cur_slot] = 1;
     kit_send_slot(Q.cur_slot);
 }
@@ -1150,7 +1273,8 @@ void rnd_kit(int only)                     /* a style's kit: each channel's four
  * (the saved notes stay, edits are heard at once). Ghost notes come and go, a kick slips a step, hats
  * ratchet or thin out, accents move; the kick on 1 stays. The changes half carry over and half fade, and
  * now and then it all comes home to the pattern as written; the last bar of a phrase may be a fill. */
-enum { EV_NONE, EV_GHOST, EV_DROP, EV_FROM_L, EV_FROM_R, EV_RAT, EV_ACC };
+enum { EV_NONE, EV_GHOST, EV_DROP, EV_FROM_L, EV_FROM_R, EV_RAT, EV_ACC,
+       EV_PITCH, EV_ADD };          /* B S M: a note moved by arg semitones; a new note at pitch arg */
 
 static int ev_has_notes(const track_t *tr, int len)
 {
@@ -1160,28 +1284,306 @@ static int ev_has_notes(const track_t *tr, int len)
 }
 
 /* one change on track i (0 if none fitted) */
-static int ev_mutate(const pattern_t *pat, int i)
+/* How a lane's voice sounds: *off, the pitch class (0: C) of its note 0, and the return value, the intervals it
+ * plays on one note (bit 0 the note itself). Each voice has its own note 0; Plaits' CHORD, STRMCH and CHIP play
+ * the chord their HARM picks (chord_bank.cc's table). */
+static int pc_of(int semi) { return ((semi % 12) + 12) % 12; }
+static uint32_t rot12(uint32_t m, int n) { return (m << n | m >> (12 - n)) & 0xFFFu; }
+/* OCT 5 sus4 m m7 m9 m11 69 M9 M7 M */
+static const uint16_t CHORD_TONES[11] = {0x001, 0x081, 0x0A1, 0x089, 0x489, 0x40D, 0x429, 0x215, 0x815, 0x891, 0x091};
+static uint32_t voice_of(const float *p, int tune, int *note0)   /* ... *note0: the MIDI note its note 0 sounds */
+{
+    uint32_t iv = 1;
+    int midi = 60;
+    if (lab_engine(p)) {
+        const int e = lab_model(p) - HORT_PLAITS, knob = (int)p[2];
+        if (e >= 0) {
+            midi = plts_base(e) + knob;
+            if (e == 6 || e == 22 || e == 23) iv = CHORD_TONES[pl_clampi((int)(p[4] * (11.22f / 127.0f)), 0, 10)];
+        } else midi += knob;
+    } else if (!lab_lxr(p) && p[1] > 1.0f) {
+        midi = 69 + (int)pl_floorf(12.0f * pl_log2f(p[1] * (1.0f / 440.0f)) + 0.5f);
+    }
+    *note0 = midi + tune;
+    return iv;
+}
+static uint32_t ev_voice(int lane, int *off)
+{
+    int n;
+    const uint32_t iv = voice_of(KIT(lane_trk(lane), lane_snd(lane)).p, (int)SHAPE(lane_trk(lane), lane_snd(lane)).tune, &n);
+    *off = pc_of(n);
+    return iv;
+}
+int rnd_note(const float *p, int tune, int pit)
+{
+    int n;
+    (void)voice_of(p, tune, &n);
+    return n + pit;
+}
+
+/* the key B, S and M are playing in, as the pitch classes (bit 0: C) that belong to it: of the twelve major and
+ * minor scales the one holding most of what they sound (chords with all their notes), leaning to where the bass
+ * starts and to a root and fifth that are played. One note counts at most three times a track, so a line hammering
+ * one note does not decide alone. */
+static uint32_t ev_key(const pattern_t *pat, int *tonic)
+{
+    static const uint16_t SC[2] = {0x5AD, 0xAB5};          /* minor (preferred on a tie), major */
+    int hist[12] = {0}, l, s, pc, root, m, hint = -1, best = -100000;
+    uint32_t mask = SC[0];
+    for (l = 0; l < TRK_PERC; l++) {
+        const track_t *tr = &pat->t[l];
+        const int len = tr->len ? tr->len : STEPS;
+        int count[12] = {0}, off;
+        const uint32_t iv = ev_voice(l, &off);
+        for (s = 0; s < len; s++) {
+            uint32_t tones;
+            if (!tr->s[s].on) continue;
+            tones = rot12(iv, pc_of(tr->s[s].pit + off));
+            for (pc = 0; pc < 12; pc++) if ((tones >> pc) & 1u && count[pc]++ < 3) hist[pc]++;
+            if (l == 0 && hint < 0) hint = pc_of(tr->s[s].pit + off);
+        }
+    }
+    for (m = 0; m < 2; m++)
+        for (root = 0; root < 12; root++) {
+            const uint32_t k = rot12(SC[m], root);
+            int score = 2 * hist[root] + hist[(root + 7) % 12] + (root == hint ? 5 : 0);
+            for (pc = 0; pc < 12; pc++) score += hist[pc] * ((k >> pc) & 1u ? 4 : -8);
+            if (score > best) { best = score; mask = k; if (tonic) *tonic = root; }
+        }
+    return mask;
+}
+
+/* A rolled line brought into the key of the lines already there (B S M, the other ones with notes). The scale is
+ * the major (so any church mode) or harmonic minor holding what they sound; of those the one the new line is
+ * nearest to. The line is moved as a whole by the fewest semitones that fit it best, which keeps its shape, and
+ * any note still outside goes to its neighbour inside. A line that already fits is left as rolled. */
+static void key_fit(int lane)
+{
+    static const uint16_t FITS[2] = {0xAB5, 0x9AD};
+    const pattern_t *pat = &S.pat[Q.cur_slot];
+    track_t *tr = &S.pat[Q.cur_slot].t[lane];
+    const int len = tr->len ? tr->len : STEPS;
+    int hist[12] = {0}, l, s, pc, root, m, t, off, tonic = 0, first = -1, others = 0, lo = 99, hi = -99, best = 1000000, shift = 0;
+    uint32_t iv, mask = 0xAB5, mine;
+    for (l = 0; l < TRK_PERC; l++) {
+        const track_t *o = &pat->t[l];
+        if (l == lane) continue;
+        iv = ev_voice(l, &off);
+        for (s = 0; s < (o->len ? o->len : STEPS); s++) {
+            uint32_t tones;
+            if (!o->s[s].on) continue;
+            tones = rot12(iv, pc_of(o->s[s].pit + off));
+            for (pc = 0; pc < 12; pc++) hist[pc] += (tones >> pc) & 1u;
+            others = 1;
+        }
+    }
+    for (s = 0; s < len; s++) {
+        if (!tr->s[s].on) continue;
+        if (first < 0) first = s;
+        lo = pl_mini(lo, tr->s[s].pit); hi = pl_maxi(hi, tr->s[s].pit);
+    }
+    if (!others || first < 0 || (lane >= TRK_PERC && lo == hi)) return;   /* (it sets the key; a perc on one pitch) */
+    (void)ev_key(pat, &tonic);
+    iv = ev_voice(lane, &off);
+    for (m = 0; m < 2; m++)
+        for (root = 0; root < 12; root++) {
+            const uint32_t k = rot12(FITS[m], root);
+            int base = m * 3;
+            for (pc = 0; pc < 12; pc++) if (!((k >> pc) & 1u)) base += hist[pc] * 1000;
+            for (t = -6; t <= 5; t++) {
+                int score = base + (t < 0 ? -t : t);
+                for (s = 0; s < len; s++)
+                    if (tr->s[s].on && (rot12(iv, pc_of(tr->s[s].pit + t + off)) & ~k)) score += 10;
+                if (lane == 0 && pc_of(tr->s[first].pit + t + off) != tonic) score += 4;   /* the bass starts at home */
+                if (score < best) { best = score; shift = t; mask = k; }
+            }
+        }
+    if (hi + shift > PIT_HI) shift -= 12;
+    if (lo + shift < PIT_LO) shift += 12;
+    for (s = 0; s < len; s++) {
+        int p, d, pick, found = 0;
+        if (!tr->s[s].on) continue;
+        p = pl_clampi(tr->s[s].pit + shift, PIT_LO, PIT_HI);
+        pick = p;
+        for (m = 0; m < 2 && !found; m++)                  /* the whole chord in the scale; failing that, its root */
+            for (d = 0; d <= 6 && !found; d++)
+                for (t = -1; t <= 1 && !found; t += 2) {
+                    const int q = p + t * d;
+                    if (q < PIT_LO || q > PIT_HI) continue;
+                    mine = rot12(m ? 1u : iv, pc_of(q + off));
+                    if (!(mine & ~mask)) { pick = q; found = 1; }
+                }
+        tr->s[s].pit = (int8_t)pick;
+    }
+}
+
+/* from pit, the n-th note up (n > 0) or down on which everything the voice sounds is in the key; pit itself if
+ * there is none within a step's range */
+static int key_move(int pit, int off, uint32_t iv, uint32_t key, int n)
+{
+    const uint32_t was = rot12(iv, pc_of(pit + off));
+    int p = pit, d = n < 0 ? -1 : 1, left = n < 0 ? -n : n, k;
+    for (k = 0; k < 36 && left; k++) {
+        uint32_t t;
+        p += d;
+        t = rot12(iv, pc_of(p + off));
+        if (!(t & ~key) && (iv == 1 || (t & was))) left--;    /* (a chord keeps a note of the one it replaces) */
+    }
+    return left || p < PIT_LO || p > PIT_HI ? pit : p;
+}
+
+/* for the LFOs: is there a key to keep to? (B, S or M has notes) */
+static int has_line(const pattern_t *pat)
+{
+    int l, s;
+    for (l = 0; l < TRK_PERC; l++)
+        for (s = 0; s < (pat->t[l].len ? pat->t[l].len : STEPS); s++) if (pat->t[l].s[s].on) return 1;
+    return 0;
+}
+int rnd_key_snap(int lane, int pit, int off)
+{
+    const pattern_t *pat = &S.pat[Q.cur_slot];
+    const int want = pit + off, dir = off < 0 ? -1 : 1;
+    uint32_t key, iv;
+    int o, m, d, t;
+    if (!has_line(pat)) return want;
+    key = ev_key(pat, 0);
+    iv = ev_voice(lane, &o);
+    for (m = 0; m < 2; m++)                        /* the whole chord in the key; failing that, its root */
+        for (d = 0; d <= 6; d++)
+            for (t = 0; t < 2; t++) {
+                const int q = want + (t ? -dir : dir) * d;
+                if (!(rot12(m ? 1u : iv, pc_of(q + o)) & ~key)) return q;
+            }
+    return want;
+}
+int rnd_chord_snap(int lane, int pit, int want)
+{
+    const pattern_t *pat = &S.pat[Q.cur_slot];
+    const int at = pl_clampi((int)((float)want * (11.22f / 127.0f)), 0, 10);
+    uint32_t key;
+    int o, d, t;
+    if (!has_line(pat)) return want;
+    key = ev_key(pat, 0);
+    (void)ev_voice(lane, &o);
+    for (d = 0; d <= 10; d++)
+        for (t = -1; t <= 1; t += 2) {
+            const int c = at + t * d;
+            if (c < 0 || c > 10) continue;
+            if (!(rot12(CHORD_TONES[c], pc_of(pit + o)) & ~key)) return (int)(((float)c + 0.5f) * (127.0f / 11.22f));
+        }
+    return -1;
+}
+
+uint32_t rnd_key_of(int slot) { return has_line(&S.pat[slot]) ? ev_key(&S.pat[slot], 0) : 0u; }
+
+int rnd_key_step(const float *p, int tune, uint32_t key, int pit, int dir)
+{
+    int o, m, d;
+    uint32_t iv;
+    if (!key) return pit + dir;
+    iv = voice_of(p, tune, &o);
+    for (m = 0; m < 2; m++)                        /* the whole chord in the key; failing that, its root */
+        for (d = 1; d <= 12; d++) {
+            const int q = pit + dir * d;
+            if (!(rot12(m ? 1u : iv, pc_of(q + o)) & ~key)) return q;
+        }
+    return pit + dir;
+}
+
+int rnd_chord_step(const float *p, int tune, uint32_t key, int pit, int at, int dir)
+{
+    int o, c;
+    (void)voice_of(p, tune, &o);
+    for (c = at + dir; c >= 0 && c <= 10; c += dir)
+        if (!key || !(rot12(CHORD_TONES[c], pc_of(pit + o)) & ~key)) return c;
+    return at;
+}
+
+static const step_t *ev_model(const track_t *tr, int s, int len);
+
+static int ev_set(int i, int s, int op, int arg) { Q.ev[i][s].op = (int8_t)op; Q.ev[i][s].arg = (int8_t)arg; return 1; }
+
+/* B, S and M, each by its role. The first note of a line stays where and what it is for the bass, and is never
+ * dropped for the others; no ratchets; every note brought in is in the key. */
+static int ev_line(const pattern_t *pat, int i)
 {
     const track_t *tr = &pat->t[i];
+    const int len = tr->len ? tr->len : STEPS;
+    const uint32_t key = ev_key(pat, 0);
+    int first = 0, off, tries, s;
+    const uint32_t iv = ev_voice(i, &off);
+    while (first < len && !tr->s[first].on) first++;
+    for (tries = 0; tries < 8; tries++) {
+        const int kind = rnd(0, 99), near = (rnd(0, 1) ? 1 : -1) * (rnd(0, 3) ? 1 : 2);
+        s = rnd(0, len - 1);
+        if (Q.ev[i][s].op != EV_NONE) continue;
+        if (tr->s[s].on) {
+            const int pit = tr->s[s].pit, to = key_move(pit, off, iv, key, near);
+            if (s == first) {                                 /* where the line lands: only its weight changes */
+                if (i != 0 && kind < 30) return ev_set(i, s, EV_ACC, rnd(0, 1) ? 2 : -2);
+                continue;
+            }
+            const int oct = pit + 12 <= PIT_HI && (i == 2 || rnd(0, 1) || pit - 12 < PIT_LO) ? 12 : -12;
+            if (i == 0) {                                     /* bass: an octave jump, an accent, a breath */
+                if (kind < 40) return ev_set(i, s, EV_PITCH, oct);
+                if (kind < 75) return ev_set(i, s, EV_ACC, rnd(0, 1) ? 2 : -2);
+                return ev_set(i, s, EV_DROP, 0);
+            }
+            if (i == 1) {                                     /* synth: accents, a stab dropped or pushed, a new voicing */
+                if (kind < 30) return ev_set(i, s, EV_ACC, rnd(0, 1) ? 2 : -2);
+                if (kind < 45 && s != first) return ev_set(i, s, EV_DROP, 0);
+                if (kind < 60 && s != first) {                /* pushed a step */
+                    const int d = rnd(0, 1) ? 1 : -1, t = (s + d + len) % len;
+                    if (tr->s[t].on || Q.ev[i][t].op != EV_NONE) continue;
+                    Q.ev[i][s].op = EV_DROP;
+                    return ev_set(i, t, d > 0 ? EV_FROM_L : EV_FROM_R, 0);
+                }
+            } else {                                          /* melody: neighbouring notes, an octave, accents */
+                if (kind >= 55 && kind < 65 && pit + 12 <= PIT_HI) return ev_set(i, s, EV_PITCH, 12);
+                if (kind >= 65 && kind < 82) return ev_set(i, s, EV_ACC, rnd(0, 1) ? 2 : -2);
+                if (kind >= 82 && s != first) return ev_set(i, s, EV_DROP, 0);
+                if (kind >= 55) continue;
+            }
+            if (to != pit) return ev_set(i, s, EV_PITCH, to - pit);
+        } else {                                              /* a rest */
+            const step_t *m = ev_model(tr, s, len);
+            if (!m) continue;
+            if (i == 0) {                                     /* bass: a pickup into the next time round */
+                if (s < len - 4) continue;
+                return ev_set(i, s, EV_ADD, key_move(tr->s[first].pit, off, iv, key, rnd(0, 1) ? 1 : -1));
+            }
+            if (s < len - 4 && rnd(0, 2)) continue;           /* the others: mostly an answer at the bar's end */
+            return ev_set(i, s, EV_ADD, i == 1 && rnd(0, 1) ? m->pit : key_move(m->pit, off, iv, key, near));
+        }
+    }
+    return 0;
+}
+
+static int ev_mutate(const pattern_t *pat, int i)
+{
+    const track_t *tr = &pat->t[i];                        /* i: a lane */
+    const int trk = i - TRK_PERC;                          /* a drum's role */
     int len = tr->len ? tr->len : STEPS, tries, s;
     if (!ev_has_notes(tr, len)) return 0;
+    if (i < TRK_PERC) return ev_line(pat, i);
     for (tries = 0; tries < 6; tries++) {
         int kind = rnd(0, 99);
         s = rnd(0, len - 1);
         if (Q.ev[i][s].op != EV_NONE) continue;
-        if (i == 0 && s == 0) continue;                       /* the kick on 1 holds the floor */
+        if (trk == 0 && s == 0) continue;                     /* the kick on 1 holds the floor */
         if (tr->s[s].on) {                                    /* a note: thin, ratchet, accent, slip */
-            if (i == 0 ? kind < 45 : i == 2 ? kind < 25 : kind < 30) {   /* slip one step (kick, perc) or drop */
+            if (trk == 0 ? kind < 45 : trk == 2 ? kind < 25 : kind < 30) {   /* slip one step (kick, perc) or drop */
                 int d = rnd(0, 1) ? 1 : -1, t = (s + d + len) % len;
-                if ((i == 0 || i == 3) && !tr->s[t].on && Q.ev[i][t].op == EV_NONE && !(i == 0 && t == 0)) {
+                if ((trk == 0 || trk == 3) && !tr->s[t].on && Q.ev[i][t].op == EV_NONE && !(trk == 0 && t == 0)) {
                     Q.ev[i][s].op = EV_DROP;
                     Q.ev[i][t].op = d > 0 ? EV_FROM_L : EV_FROM_R;
                     return 1;
                 }
-                if (i != 0 || rnd(0, 2) == 0) { Q.ev[i][s].op = EV_DROP; return 1; }
-            } else if (kind < 70 && (i == 2 || (i == 1 && s >= len - 4) || i == 3)) {
+                if (trk != 0 || rnd(0, 2) == 0) { Q.ev[i][s].op = EV_DROP; return 1; }
+            } else if (kind < 70 && (trk == 2 || (trk == 1 && s >= len - 4) || trk == 3)) {
                 Q.ev[i][s].op = EV_RAT;                       /* hats roll, a snare flams at the bar's end */
-                Q.ev[i][s].arg = (int8_t)(i == 2 && rnd(0, 2) == 0 ? 3 : 2);
+                Q.ev[i][s].arg = (int8_t)(trk == 2 && rnd(0, 2) == 0 ? 3 : 2);
                 return 1;
             } else {
                 Q.ev[i][s].op = EV_ACC;
@@ -1190,31 +1592,42 @@ static int ev_mutate(const pattern_t *pat, int i)
             }
         } else {                                              /* a rest: a ghost note */
             int near = tr->s[(s + len - 1) % len].on || tr->s[(s + 1) % len].on;
-            if (i == 0 && (s % 2 == 0 || rnd(0, 2))) continue;       /* a ghost kick only off the beat, seldom */
-            if (i == 1 && !near && rnd(0, 1)) continue;               /* snare ghosts hug the backbeat */
+            if (trk == 0 && (s % 2 == 0 || rnd(0, 2))) continue;       /* a ghost kick only off the beat, seldom */
+            if (trk == 1 && !near && rnd(0, 1)) continue;               /* snare ghosts hug the backbeat */
             Q.ev[i][s].op = EV_GHOST;
-            Q.ev[i][s].arg = (int8_t)(i == 0 ? rnd(3, 4) : rnd(2, 3));
+            Q.ev[i][s].arg = (int8_t)(trk == 0 ? rnd(3, 4) : rnd(2, 3));
             return 1;
         }
     }
     return 0;
 }
 
-static const int EV_WEIGHT[NTRK] = {15, 30, 35, 20};          /* K S H P: where changes go */
+static const int EV_WEIGHT[NLANE] = {10, 12, 18, 8, 16, 22, 14};   /* by lane (B S M, D-K S H P): where changes go */
 
 void ev_bar(uint32_t bar)
 {
     const pattern_t *pat = &S.pat[Q.cur_slot];
     int every = 1 << Q.ev_every, phrase = every < 4 ? 4 : every * 2, i, s, n;
-    if (!Q.ev_amt) { Q.ev_fill = 0; return; }
+    if (!Q.ev_amt) { Q.ev_fill = 0; Q.ev_sub = 0; return; }
     if (Q.ev_slot != Q.cur_slot) { pl_memset(Q.ev, 0, sizeof Q.ev); Q.ev_slot = Q.cur_slot; }
     /* the last bar of a phrase: a fill, the more evolve the likelier */
     Q.ev_fill = (int)(bar % (uint32_t)phrase) == phrase - 1 && Q.ev_amt >= 20 && rnd(1, 100) <= Q.ev_amt;
+    /* past 60, now and then the phrase turns around (ev_turn): a tritone substitution, or past 85, where the key
+     * is major and there are notes enough to carry four chords, Coltrane changes */
+    Q.ev_sub = (int)(bar % (uint32_t)phrase) == phrase - 1 && Q.ev_amt > 60 && rnd(1, 100) <= (Q.ev_amt - 60) * 2;
+    if (Q.ev_sub && ev_key(pat, &Q.ev_tonic) == rot12(0xAB5, Q.ev_tonic) && Q.ev_amt > 85) {
+        int notes = 0;
+        for (i = 0; i < TRK_PERC; i++) {
+            const int len = pat->t[i].len ? pat->t[i].len : STEPS;
+            for (s = len - 8; s < len; s++) notes += s >= 0 && pat->t[i].s[s].on;
+        }
+        if (notes >= 3) Q.ev_sub = 2;
+    }
     if (bar == 0 || bar % (uint32_t)every) return;
     /* home now and then (less, the more evolve); else half the changes carry on */
     if (rnd(1, 100) <= 30 - Q.ev_amt / 5) pl_memset(Q.ev, 0, sizeof Q.ev);
     else
-        for (i = 0; i < NTRK; i++)
+        for (i = 0; i < NLANE; i++)
             for (s = 0; s < STEPS; s++)
                 if (Q.ev[i][s].op != EV_NONE && rnd(0, 1)) {
                     int o = Q.ev[i][s].op;
@@ -1227,8 +1640,8 @@ void ev_bar(uint32_t bar)
     n = 1 + Q.ev_amt * 6 / 100;
     while (n-- > 0) {
         int r = rnd(0, 99), t = 0;
-        while (t < NTRK - 1 && r >= EV_WEIGHT[t]) { r -= EV_WEIGHT[t]; t++; }
-        if (CH[t].mute) continue;
+        while (t < NLANE - 1 && r >= EV_WEIGHT[t]) { r -= EV_WEIGHT[t]; t++; }
+        if (CH[lane_trk(t)].mute || (t >= TRK_PERC && snd_muted(TRK_PERC, t - TRK_PERC))) continue;
         ev_mutate(pat, t);
     }
     {   /* the die shows a new face */
@@ -1246,17 +1659,92 @@ static const step_t *ev_model(const track_t *tr, int s, int len)
     return 0;
 }
 
+/* The turnarounds at the end of a phrase, both pulling back onto the downbeat (Q.ev_sub):
+ *  1  tritone substitution: bII7, half a step above home, over the last four steps
+ *  2  Coltrane changes, round the key centres a major third apart: bVImaj7 VII7 IIImaj7 V7, two steps each
+ * A substitute chord has to share a tone with what the lines are playing there (the original chord), so the
+ * landing still sounds meant; where it shares none, the notes stay as written. The bass takes each chord's root
+ * (and steps in where it has nothing there), a chord voice the root that fits best, the others the nearest tone
+ * the two chords share, its guide tones (3rd, 7th) first. */
+static uint32_t ev_held(int from, int wide)   /* the original chord: what B S M sound over those steps */
+{
+    uint32_t held = 0;
+    int l, k;
+    for (l = 0; l < TRK_PERC; l++) {
+        const track_t *tr = &S.pat[Q.cur_slot].t[l];
+        const int len = tr->len ? tr->len : STEPS;
+        const step_t *m;
+        int off, any = 0;
+        const uint32_t iv = ev_voice(l, &off);
+        for (k = from; k < from + wide && k < len; k++)
+            if (tr->s[k].on) { held |= rot12(iv, pc_of(tr->s[k].pit + off)); any = 1; }
+        if (!any && (m = ev_model(tr, from, len)) != 0) held |= rot12(iv, pc_of(m->pit + off));   /* (a note still ringing) */
+    }
+    return held;
+}
+static const step_t *ev_turn(int ch, const track_t *tr, const step_t *e, int play, int len)
+{
+    static const uint8_t ROOT[5] = {1, 8, 11, 4, 7};
+    static const uint16_t TONES[5] = {0x922, 0x189, 0xA48, 0x918, 0x8A4};   /* from the tonic */
+    static const uint16_t GUIDE[5] = {0x820, 0x081, 0x208, 0x108, 0x820};   /* their 3rds and 7ths */
+    static step_t v;
+    const int span = Q.ev_sub == 2 ? 8 : 4, at = play - (len - span);
+    const int c = Q.ev_sub == 2 ? 1 + at / 2 : 0;
+    const int wide = Q.ev_sub == 2 ? 2 : 4, from = Q.ev_sub == 2 ? len - span + (at & ~1) : len - span;
+    int off, d, k, best = 100000, pick, lead = 0;
+    uint32_t iv, chord, shared;
+    if (at < 0) return e;
+    chord = rot12(TONES[c], Q.ev_tonic);
+    shared = chord & ev_held(from, wide);
+    if (!shared) return e;                                    /* nothing in common: left as written */
+    if (e && e->on) v = *e;
+    else {                                                    /* the bass fills a chord it would leave out */
+        const step_t *m;
+        if (ch != 0 || play != from + (Q.ev_sub == 2 ? 0 : 2)) return e;
+        for (k = from; k < from + wide; k++) if (tr->s[k].on) return e;
+        if (!(m = ev_model(tr, play, len))) return e;
+        v = *m; v.on = 1; v.prob = 100; v.met = 1; v.mph = 0; v.rat = 1; v.dly = 0;
+    }
+    iv = ev_voice(ch, &off);
+    for (d = 1; d < TRK_PERC; d++)                            /* is anyone above the bass playing here? */
+        for (k = from; k < from + wide && k < len; k++) lead |= S.pat[Q.cur_slot].t[d].s[k].on;
+    pick = v.pit;
+    for (d = -6; d <= 6; d++) {
+        const int p = v.pit + d, pc = pc_of(p + off);
+        uint32_t out;
+        int score = d < 0 ? -d : d;
+        if (p < PIT_LO || p > PIT_HI) continue;
+        for (out = rot12(iv, pc) & ~chord; out; out &= out - 1) score += 100;
+        if ((ch == 0 || iv != 1) && pc != (Q.ev_tonic + ROOT[c]) % 12) score += 10;
+        if (!((chord >> pc) & 1u)) score += 1000;
+        if (ch != 0 || !lead) {                               /* carry the common tone (a bass alone does) */
+            if (!(rot12(iv, pc) & shared)) score += 50;
+            if (iv == 1 && !((rot12(GUIDE[c], Q.ev_tonic) >> pc) & 1u)) score += 2;
+        }
+        if (score < best) { best = score; pick = p; }
+    }
+    v.pit = (int8_t)pick;
+    return &v;
+}
+
+static const step_t *ev_varied(int ch, const track_t *tr, int play, int len);
 const step_t *ev_step(int ch, const track_t *tr, int play, int len)
+{
+    const step_t *e = ev_varied(ch, tr, play, len);
+    return Q.ev_sub && ch < TRK_PERC && len >= 8 ? ev_turn(ch, tr, e, play, len) : e;
+}
+
+static const step_t *ev_varied(int ch, const track_t *tr, int play, int len)
 {
     static step_t v;
     const step_t *o = &tr->s[play];
     int op = Q.ev_slot == Q.cur_slot ? Q.ev[ch][play].op : EV_NONE, arg = Q.ev[ch][play].arg;
-    if (Q.ev_fill && play >= len - 4 && (ch == 1 || ch == 2)) {   /* a fill: the snare builds, the hats roll */
+    if (Q.ev_fill && play >= len - 4 && (ch == TRK_PERC + 1 || ch == TRK_PERC + 2)) {   /* a fill: the snare builds, the hats roll */
         const step_t *m = o->on ? o : ev_model(tr, play, len);
         if (!m) return o;
         v = *m;
         v.on = 1; v.prob = 100; v.met = 1;
-        if (ch == 1) { v.vol = (int8_t)pl_clampi(3 + (play - (len - 4)) * 2, 1, 8); v.rat = play == len - 1 ? 2 : 1; }
+        if (ch == TRK_PERC + 1) { v.vol = (int8_t)pl_clampi(3 + (play - (len - 4)) * 2, 1, 8); v.rat = play == len - 1 ? 2 : 1; }
         else if (o->on) v.rat = 2;
         else return o;
         return &v;
@@ -1278,6 +1766,17 @@ const step_t *ev_step(int ch, const track_t *tr, int play, int len)
         if (!o->on) return o;
         v = *o; v.rat = (int8_t)arg;
         return &v;
+    case EV_PITCH:
+        if (!o->on) return o;
+        v = *o; v.pit = (int8_t)pl_clampi(o->pit + arg, PIT_LO, PIT_HI);
+        return &v;
+    case EV_ADD: {
+        const step_t *m;
+        if (o->on || !(m = ev_model(tr, play, len))) return o;
+        v = *m; v.on = 1; v.pit = (int8_t)arg; v.vol = (int8_t)pl_maxi(m->vol - 1, 1);
+        v.len = (int8_t)pl_mini(m->len, 6); v.prob = 100; v.met = 1; v.mph = 0; v.rat = 1; v.dly = 0;
+        return &v;
+    }
     case EV_ACC:
         if (!o->on) return o;
         v = *o; v.vol = (int8_t)pl_clampi(o->vol + arg, 1, 8);
@@ -1291,7 +1790,7 @@ int ev_any(void)
 {
     int i, s;
     if (!Q.ev_amt || Q.ev_slot != Q.cur_slot) return 0;
-    for (i = 0; i < NTRK; i++) for (s = 0; s < STEPS; s++) if (Q.ev[i][s].op != EV_NONE) return 1;
+    for (i = 0; i < NLANE; i++) for (s = 0; s < STEPS; s++) if (Q.ev[i][s].op != EV_NONE) return 1;
     return 0;
 }
 
@@ -1304,16 +1803,16 @@ static int ev_commit(int dst, int clear)
     if (!ev_any()) return 0;
     if (dst != Q.cur_slot) pattern_copy(dst, Q.cur_slot);   /* a new pattern: the notes and the kit, then the variation on top */
     out = &S.pat[dst];
-    for (i = 0; i < NTRK; i++) {
+    for (i = 0; i < NLANE; i++) {
         const track_t *tr = &src->t[i];
-        int len = tr->len ? tr->len : STEPS, f = Q.ev_fill;
-        Q.ev_fill = 0;                                        /* a fill is a moment, not the pattern */
+        int len = tr->len ? tr->len : STEPS, f = Q.ev_fill, sub = Q.ev_sub;
+        Q.ev_fill = 0; Q.ev_sub = 0;                          /* a fill and a turnaround are moments, not the pattern */
         for (s = 0; s < STEPS; s++) {
             const step_t *e = s < len ? ev_step(i, tr, s, len) : &tr->s[s];
             if (e) nt[s] = *e;
             else { nt[s] = tr->s[s]; nt[s].on = 0; }
         }
-        Q.ev_fill = f;
+        Q.ev_fill = f; Q.ev_sub = sub;
         for (s = 0; s < STEPS; s++) out->t[i].s[s] = nt[s];
     }
     if (clear) pl_memset(Q.ev, 0, sizeof Q.ev);

@@ -13,12 +13,12 @@
 #define SETTLE_MS 60u
 
 typedef union {
-    track_t trk;
+    struct { track_t t; plock_t lk[NLOCK]; } trk;   /* (a track and its pattern's locks) */
     pattern_t pat;
     struct { sound_t v; shape_t p; } snd;
-    struct { uint8_t song[SLOTS], rep[SLOTS]; } song;
+    songlist_t song;
     fxstep_t lane[STEPS];
-    struct { pattern_t pat; sound_t kit[NTRK][4]; shape_t shape[NTRK][4]; uint8_t kown; } rnd;
+    struct { pattern_t pat; sound_t kit[NTRK][4]; shape_t shape[NTRK][4]; uint8_t kown; pmix_t mx; } rnd;
 } udata_t;
 
 typedef struct {
@@ -33,9 +33,9 @@ static int npast, nfuture, has_pend;
 static int dsize(int kind)
 {
     switch (kind) {
-    case U_TRACK: return (int)sizeof(track_t);
+    case U_TRACK: return (int)sizeof(((udata_t *)0)->trk);
     case U_SOUND: return (int)(sizeof(sound_t) + sizeof(shape_t) + 4);
-    case U_SONG: return 2 * SLOTS;
+    case U_SONG: return (int)sizeof(songlist_t);
     case U_LANE: return (int)sizeof(fxstep_t) * STEPS;
     default: return (int)sizeof(((udata_t *)0)->rnd);
     }
@@ -47,16 +47,18 @@ static void capture(int kind, int a, int b, udata_t *d)
 {
     pl_memset(d, 0, sizeof *d);
     switch (kind) {
-    case U_TRACK: pl_memcpy(&d->trk, &S.pat[a].t[b], sizeof d->trk); break;
+    case U_TRACK: pl_memcpy(&d->trk.t, &S.pat[a].t[b], sizeof d->trk.t);
+                  pl_memcpy(d->trk.lk, S.pat[a].lk, sizeof d->trk.lk); break;
     case U_SOUND: pl_memcpy(&d->snd.v, &S.kit[a >> 2][a & 3][b], sizeof d->snd.v);
                   pl_memcpy(&d->snd.p, &S.shape[a >> 2][a & 3][b], sizeof d->snd.p); break;
-    case U_SONG: pl_memcpy(d->song.song, S.song, SLOTS); pl_memcpy(d->song.rep, S.rep, SLOTS); break;
+    case U_SONG: pl_memcpy(&d->song, &S.list, sizeof d->song); break;
     case U_LANE: pl_memcpy(d->lane, S.pat[a].fx, sizeof d->lane); break;
     default:                                   /* U_PATTERN, U_RANDOM: the pattern and its kit */
         pl_memcpy(&d->rnd.pat, &S.pat[a], sizeof d->rnd.pat);
         pl_memcpy(d->rnd.kit, S.kit[a], sizeof d->rnd.kit);
         pl_memcpy(d->rnd.shape, S.shape[a], sizeof d->rnd.shape);
         d->rnd.kown = S.kown[a];
+        d->rnd.mx = S.mx[a];
     }
 }
 
@@ -65,24 +67,25 @@ static int changed(const uent_t *e)        /* in place (1.5: no second copy, RAM
     const udata_t *d = &e->d;
     int a = e->a, b = e->b;
     switch (e->kind) {
-    case U_TRACK: return pl_memcmp(&S.pat[a].t[b], &d->trk, sizeof d->trk) != 0;
+    case U_TRACK: return pl_memcmp(&S.pat[a].t[b], &d->trk.t, sizeof d->trk.t) != 0 ||
+                         pl_memcmp(S.pat[a].lk, d->trk.lk, sizeof d->trk.lk) != 0;
     case U_SOUND: return pl_memcmp(&S.kit[a >> 2][a & 3][b], &d->snd.v, sizeof d->snd.v) != 0 ||
                          pl_memcmp(&S.shape[a >> 2][a & 3][b], &d->snd.p, sizeof d->snd.p) != 0;
-    case U_SONG: return pl_memcmp(S.song, d->song.song, SLOTS) != 0 || pl_memcmp(S.rep, d->song.rep, SLOTS) != 0;
+    case U_SONG: return pl_memcmp(&S.list, &d->song, sizeof d->song) != 0;
     case U_LANE: return pl_memcmp(S.pat[a].fx, d->lane, sizeof d->lane) != 0;
     default:
         return pl_memcmp(&S.pat[a], &d->rnd.pat, sizeof d->rnd.pat) != 0 || pl_memcmp(S.kit[a], d->rnd.kit, sizeof d->rnd.kit) != 0 ||
-               pl_memcmp(S.shape[a], d->rnd.shape, sizeof d->rnd.shape) != 0 || S.kown[a] != d->rnd.kown;
+               pl_memcmp(S.shape[a], d->rnd.shape, sizeof d->rnd.shape) != 0 || S.kown[a] != d->rnd.kown ||
+               pl_memcmp(&S.mx[a], &d->rnd.mx, sizeof d->rnd.mx) != 0;
     }
 }
 
 static void label(const uent_t *e, char *buf, int cap)
 {
-    static const char TR[4] = {'K', 'S', 'H', 'P'};
     switch (e->kind) {
-    case U_TRACK: g_fmt(buf, cap, "steps %c", TR[e->b & 3]); break;
+    case U_TRACK: g_fmt(buf, cap, "steps %s", lane_name(e->b)); break;
     case U_PATTERN: g_fmt(buf, cap, "pattern %d", e->a + 1); break;
-    case U_SOUND: g_fmt(buf, cap, "sound %c%d", TR[e->a & 3], e->b + 1); break;
+    case U_SOUND: g_fmt(buf, cap, "sound %s", snd_name(e->a & 3, e->b)); break;
     case U_SONG: pl_strncpy(buf, "song", (size_t)cap); break;
     case U_LANE: pl_strncpy(buf, "fx lane", (size_t)cap); break;
     default: pl_strncpy(buf, "random", (size_t)cap);
@@ -134,14 +137,32 @@ const track_t *undo_track_base(int slot, int trk)
 {
     if (has_pend && pend_e.kind == U_TRACK && pend_e.a == slot && pend_e.b == trk) {
         pend_e.seen = now_ms;
-        return &pend_e.d.trk;
+        return &pend_e.d.trk.t;
     }
     if (npast) {
         uent_t *top = &past[npast - 1];
         if (top->kind == U_TRACK && top->a == slot && top->b == trk) {
             top->fresh = 1;                        /* the run goes on: the next edit folds into it */
             top->t = now_ms;
-            return &top->d.trk;
+            return &top->d.trk.t;
+        }
+    }
+    return 0;
+}
+
+/* the same for a whole pattern's copy (the humanize of all four drums) */
+const pattern_t *undo_pattern_base(int slot)
+{
+    if (has_pend && pend_e.kind == U_PATTERN && pend_e.a == slot) {
+        pend_e.seen = now_ms;
+        return &pend_e.d.rnd.pat;
+    }
+    if (npast) {
+        uent_t *top = &past[npast - 1];
+        if (top->kind == U_PATTERN && top->a == slot) {
+            top->fresh = 1;
+            top->t = now_ms;
+            return &top->d.rnd.pat;
         }
     }
     return 0;
@@ -170,17 +191,20 @@ static void xchg(void *p, void *q, size_t n)
 static void exchange(int kind, int a, int b, udata_t *d)
 {
     switch (kind) {
-    case U_TRACK: xchg(&S.pat[a].t[b], &d->trk, sizeof d->trk); break;
+    case U_TRACK: xchg(&S.pat[a].t[b], &d->trk.t, sizeof d->trk.t);
+                  xchg(S.pat[a].lk, d->trk.lk, sizeof d->trk.lk); break;
     case U_SOUND: xchg(&S.kit[a >> 2][a & 3][b], &d->snd.v, sizeof d->snd.v);
                   xchg(&S.shape[a >> 2][a & 3][b], &d->snd.p, sizeof d->snd.p); break;
-    case U_SONG: xchg(S.song, d->song.song, SLOTS); xchg(S.rep, d->song.rep, SLOTS); break;
+    case U_SONG: xchg(&S.list, &d->song, sizeof d->song); break;
     case U_LANE: xchg(S.pat[a].fx, d->lane, sizeof d->lane); break;
     default:
         xchg(&S.pat[a], &d->rnd.pat, sizeof d->rnd.pat);
         xchg(S.kit[a], d->rnd.kit, sizeof d->rnd.kit);
         xchg(S.shape[a], d->rnd.shape, sizeof d->rnd.shape);
         xchg(&S.kown[a], &d->rnd.kown, 1);
+        xchg(&S.mx[a], &d->rnd.mx, sizeof d->rnd.mx);
         kit_send_slot(a);
+        mix_send();
     }
 }
 

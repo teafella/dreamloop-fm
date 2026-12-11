@@ -4,7 +4,7 @@ tap ARP
 tap ARP 900
 tap SEQ
 tap SEQ
-tap w1
-tap w1
+turn K2 1
+song
 songmode
 songout /tmp/wav_song.bin

@@ -1,0 +1,42 @@
+# FX again: DELAY, again: REVERB, again: the punch-ins; every knob, a track's and a drum's send, through a save
+wait 4600
+tap FX
+wait 300
+shot fxp_punch
+tap FX
+wait 300
+shot fxp_delay
+turn K1 24
+turn K2 10
+turn K3 -10
+tap S
+turn K4 10
+wait 300
+shot fxp_delay_set
+tap FX
+wait 3500
+shot fxp_verb
+turn K2 3
+turn K1 20
+turn K2 5
+turn K3 10
+down H
+turn K4 -20
+up H
+wait 300
+shot fxp_verb_set
+wait 3500
+shot fxp_verb_rest
+tmix
+songtrip
+wait 200
+shot fxp_verb_trip
+turn K2 -60
+wait 300
+shot fxp_verb_auto
+tap FX
+wait 300
+shot fxp_back
+tap OCT+
+wait 300
+shot fxp_oct

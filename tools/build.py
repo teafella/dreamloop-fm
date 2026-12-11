@@ -51,10 +51,16 @@ VERSION = None
 DIAG = False                         # --diag: start-up stages drawn on the screen
 BLE = False                          # --ble: the Bluetooth MIDI build (firmware/ble, the JieLi BT libraries)
 MEASURE = False                      # --ble --measure: link with room to spare, report the sizes, no package
-# the app's units: the sound engine at -O2 (the audio interrupt), everything else -Os
-APP_UNITS = ["pl_engine.c", "pl_gfx.c", "pl_data.c", "pl_rand.c", "pl_seq.c", "pl_lab.c", "pl_undo.c",
+CORE2 = True                         # part of the audio on the second core (--one-core: off)
+# the app's units, all -Os unless named in FAST_UNITS
+APP_UNITS = ["pl_engine.c", "pl_hort.c", "pl_plaits.cpp", "pl_lxr.c", "pl_gfx.c", "pl_data.c", "pl_rand.c", "pl_seq.c", "pl_lab.c", "pl_undo.c",
              "pl_store.c", "pl_ui.c", "pl_draw.c", "pl_splash.c", "pl_grid.c", "pl_main.c"]
-FAST_UNITS = {"pl_engine.c"}
+FAST_UNITS = set()                    # units compiled -O2; all -Os saves 24 KB of flash (watch the DSP load)
+                                      # speed first again: {"pl_engine.c", "pl_hort.c", "pl_plaits.cpp", "pl_lxr.c"}
+# Plaits (C++): no run-time, and app/plaits/shim for the two C library functions it needs
+CXXFLAGS = ["-x", "c++", "-std=gnu++11", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics",
+            "-Iapp/plaits/shim", "-Iapp/plaits", "-Wno-unused-variable", "-Wno-unused-local-typedef",
+            "-Wno-unused-private-field"]
 HAL_DIRS = (FW / "bsp" / "chip", FW / "bsp" / "boards" / "fm1")
 HAL_INC = [f"-I{d.relative_to(SRC)}" for d in HAL_DIRS]
 
@@ -241,6 +247,8 @@ def build_ble(flags):
 
 def build_app():
     flags = [*CFLAGS, *FPU, *HAL_INC, "-Iapp", "-Ifirmware/playloop", "-DPL_FM1=1", f'-DFELUCCA_ID="{PRODUCT}"']
+    if CORE2:                       # part of the audio on the second core (one core if a unit cannot run it)
+        flags += ["-DPL_CORE2=1", "-DFM1_CPU1=1", "-DFM1_CPU1_FALLBACK=1"]
     if BLE:                         # (large program: every unit may call the RAM-resident memcpy, --wrap=memcpy)
         flags += ["-Ifirmware", "-Ifirmware/ble", "-DPLAYLOOP_BLE=1", "-mllvm", "-pi32v2-large-program=true"]
     if VERSION:
@@ -252,10 +260,14 @@ def build_app():
              ("cc", "-c", hal_file("fm1_isr.S"), "-o", OUT / "fm1_isr.o"),
              ("cc", *flags, "-c", FW / "playloop" / "playloop.c", "-o", OUT / "playloop.o")]
     objs = [OUT / "crt0.o", OUT / "fm1_vec.o", OUT / "fm1_isr.o", OUT / "playloop.o"]
+    if CORE2:
+        units.append(("cc", "-c", hal_file("fm1_cpu1.S"), "-o", OUT / "fm1_cpu1.o"))
+        objs.append(OUT / "fm1_cpu1.o")
     for u in APP_UNITS:
         f = [("-O2" if x == "-Os" else x) for x in flags] if u in FAST_UNITS else flags
-        units.append(("cc", *f, "-c", APP / u, "-o", OUT / (u[:-2] + ".o")))
-        objs.append(OUT / (u[:-2] + ".o"))
+        obj = OUT / (Path(u).stem + ".o")
+        units.append(("cc", *f, *(CXXFLAGS if u.endswith(".cpp") else []), "-c", APP / u, "-o", obj))
+        objs.append(obj)
     tc_all(*units)
     elf = OUT / "playloop.elf"
     extra, ldflags = build_ble(flags) if BLE else ([], [])
@@ -307,7 +319,11 @@ def check(img, syms, dis, rt):
         errors.append(f"_start is not at {APP_XIP:#x}")
     if img[:4] != bytes.fromhex("04818000"):
         errors.append(f"image starts with {img[:4].hex()}, not the entry stub")
-    rt_calls = [ln.strip() for ln in rt.splitlines() if LINE.match(ln) and re.search(r"\bcall\b", ln)]
+    # (the second core's loop, .c1_text, calls its job in the flash: it has one only while the audio render waits
+    # for it, never while the flash is being written. bsp/chip/fm1_cpu1.h)
+    c1 = range(symv_in(syms, "_c1_start"), symv_in(syms, "_c1_end"))
+    rt_calls = [ln.strip() for ln in rt.splitlines() if LINE.match(ln) and re.search(r"\bcall\b", ln)
+                and int(ln.split(":")[0].strip(), 16) not in c1]
     if BLE:                         # the radio calibration calls within RAM: nothing indirect, nothing in XIP
         bad = []
         for ln in rt.splitlines():
@@ -383,15 +399,17 @@ def mmio_check():
 
 
 def main():
-    global PRODUCT, VERSION, DIAG, BLE, MEASURE, OUT, LDR
+    global PRODUCT, VERSION, DIAG, BLE, MEASURE, OUT, LDR, CORE2
     ap = argparse.ArgumentParser()
     ap.add_argument("--release", metavar="X.Y", help="release build: version string vX.Y in the package name")
     ap.add_argument("--sdk", type=Path, help="JieLi AC79 SDK checkout (default: $AC79_SDK)")
+    ap.add_argument("--one-core", action="store_true", help="leave the second core off")
     ap.add_argument("--diag", action="store_true", help="diagnostic build: each start-up stage drawn on the screen")
     ap.add_argument("--ble", action="store_true", help="the Bluetooth MIDI build: build/playloop-bt.fwsc")
     ap.add_argument("--measure", action="store_true", help="(--ble) report the memory use only, no package")
     a = ap.parse_args()
     DIAG = a.diag
+    CORE2 = not (a.one_core or a.ble or os.environ.get("PLAYLOOP_BLE") == "1")
     BLE, MEASURE = a.ble or os.environ.get("PLAYLOOP_BLE") == "1", a.measure
     name = "playloop-diag.fwsc" if a.diag else "playloop.fwsc"
     pkg_dir = OUT

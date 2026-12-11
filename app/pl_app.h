@@ -5,11 +5,40 @@
 #define PL_APP_H
 #include <stdint.h>
 #include "pl_engine.h"
+#include "pl_hort.h"
+#include "pl_lxr.h"
 #include "pl_math.h"
 
 #define STEPS 16
 #define SLOTS 16
 #define NTRK 4
+#define TRK_LETTERS "BSMD"              /* the tracks as shown: bass, synth, melody, drum machine */
+#define PART_LETTERS "KSHP"             /* D's four parts, each a lane: D-K kick, D-S snare, D-H hat, D-P perc */
+#define TRK_PERC 3                       /* P: the track whose four sounds have a lane each */
+/* full names, for popups and wherever there is room; the letters (TRK_LETTERS, PART_LETTERS) for the small places */
+static inline const char *trk_name(int trk)
+{
+    static const char *const N[4] = {"Bass", "Synth", "Melody", "Drums"};
+    return N[trk & 3];
+}
+static inline const char *part_name(int snd)
+{
+    static const char *const N[4] = {"Kick", "Snare", "Hat", "Perc"};
+    return N[snd & 3];
+}
+/* who an LFO is for: 1..4 the tracks, 5..8 the drums */
+static inline const char *lfo_name(int n) { return n > 4 ? part_name(n - 5) : trk_name(n - 1); }
+/* a sound of a track: D's by drum, B S M (one each) by the track */
+static inline const char *snd_name(int trk, int snd) { return trk == TRK_PERC ? part_name(snd) : trk_name(trk); }
+/* the sequencer's lanes: K, S, H, then P1..P4. Each has its own steps, length, clock, voice (ENG_NCH of them) and
+ * level; the kits, the keys and the mutes stay per track */
+#define NLANE (NTRK + 3)
+static inline int lane_trk(int l) { return l < TRK_PERC ? l : TRK_PERC; }
+static inline int lane_of(int trk, int snd) { return trk == TRK_PERC ? TRK_PERC + (snd & 3) : trk; }
+/* B, S and M have one sound each (slot 0); only D has four, one to a lane */
+static inline int lane_snd(int l) { return l >= TRK_PERC ? l - TRK_PERC : 0; }
+static inline const char *lane_name(int lane) { return lane >= TRK_PERC ? part_name(lane - TRK_PERC) : trk_name(lane); }
+_Static_assert(NLANE == ENG_NCH, "a voice per lane");
 #define NUSER 32
 #define NAME_N 12
 
@@ -36,15 +65,17 @@ enum { LED_OFF, LED_GLOW, LED_MID, LED_BREATH, LED_ON };
 extern uint8_t pl_leds[NLEDS];
 
 /* ------------------------------------------------------------ steps and patterns */
+/* a step, packed into two words: 16 patterns of them and the undo copies have to fit in RAM */
 typedef struct {
-    uint8_t on;                          /* a note is set */
-    int8_t vol, len, pit, bnd, bln;      /* 1..8, 1..12, -24..24, -8..8, 1..12 */
-    int8_t snd;                          /* 0..3 */
-    int8_t dly, pan;                     /* 0..7 (eighths of a step late), -4..4 */
-    int8_t met, mph;                     /* plays on loop mph of every met */
-    int8_t prob;                         /* 10..100 % */
-    int8_t rat;                          /* ratchet: 1, 2, 3, 4 or 6 hits inside the step (1.1) */
+    int32_t on : 2;                      /* a note is set */
+    int32_t vol : 5, len : 5, pit : 7, bnd : 5, bln : 5;   /* 1..8, 1..12, -24..39, -8..8, 1..12 */
+    int32_t snd : 3;                     /* 0..3 */
+    int32_t dly : 4, pan : 4;            /* nudge -7..7 (eighths of a step: early / late), -4..4 */
+    int32_t met : 4, mph : 5;            /* the sub-sequence: met passes long, mph a bit for each that plays */
+    int32_t prob : 8;                    /* 10..100 % */
+    int32_t rat : 4;                     /* ratchet: 1, 2, 3, 4 or 6 hits inside the step (1.1) */
 } step_t;
+_Static_assert(sizeof(step_t) == 8, "a step is two words");
 extern const int8_t RATCHETS[5];
 
 typedef struct {
@@ -63,19 +94,30 @@ enum { FX_REP, FX_ROLL, FX_HALF, FX_SKIP,
        FX_RING, FX_FM, FX_PITCH, FX_MORPH, NFX };
 
 typedef struct { uint16_t mask; uint8_t amt[NFX]; } fxstep_t;   /* a recorded lane step: amounts 0..255 */
+/* TAPE's brake plays the capture, falling behind by half the brake's time: past 1.16 s it would run off the
+ * 0.58 s buffer (a jump back to full speed). Its crank stops at 1.1 s; the amounts keep their meaning below that */
+static inline float fx_amt_max(int k) { return k == FX_TAPE ? (1.1f - 0.1f) / (2.0f - 0.1f) : 1.0f; }
+
+/* a parameter lock: one step's own offset on a value of its sound (or the sound it plays instead) */
+#define NLOCK 64                         /* per pattern */
+typedef struct { uint8_t at, tgt; int8_t val; } plock_t;   /* at: 0 free, else LK_AT(lane, step) */
+#define LK_AT(lane, step) ((uint8_t)((lane) * 16 + (step) + 1))
+#define LK_SRC 200                       /* tgt: a sound lock, which kind of sound (val as a byte) */
+#define LK_NUM 204                       /* tgt 204..207: its number among that kind (high bits in tgt, low in val) */
 
 typedef struct {
-    track_t t[NTRK];
+    track_t t[NLANE];                    /* by lane */
     fxstep_t fx[STEPS];
+    plock_t lk[NLOCK];
 } pattern_t;
 
 /* ------------------------------------------------------------ sounds */
-typedef struct { char name[NAME_N]; float p[ENG_NPARAM]; } sound_t;
+typedef struct { char name[NAME_N]; float p[ENG_NPARAM]; uint8_t x[ENG_NX]; } sound_t;
 typedef struct { int8_t tune, dec, tone, to; } shape_t;        /* -12..12, -8..8, -10..10, 0..3 */
 
 typedef struct { char fam; const char *name; float p[ENG_NPARAM]; } factory_t;
-extern const factory_t LAB_F[];
 extern const int LAB_NF;
+factory_t lab_f(int i);                  /* preset i of 0 .. LAB_NF - 1 (a copy: the engine sounds are stored small) */
 
 /* ------------------------------------------------------------ effects table */
 typedef struct {
@@ -92,13 +134,26 @@ typedef struct {
 extern const fxdef_t FXDEF[NFX];
 
 /* ------------------------------------------------------------ LFOs (1.5): one for all tracks, one per track */
-enum { LS_SINE, LS_TRI, LS_RAMP, LS_SQUARE, LS_SH, LS_DRIFT, LS_HIT, NLSHAPE };
+enum { LS_SINE, LS_TRI, LS_RAMP, LS_SQUARE, LS_SH, LS_DRIFT, LS_HIT, LS_STEP, NLSHAPE };   /* STEP: 0, then the depth */
 /* 2.2: after the effects the synth's own values (a synth's notes only; older firmware reads them as MORPH) */
 enum { SY_MACHINE, SY_COLOR, SY_SUB, SY_NOISE, SY_GLIDE, SY_RESO, SY_FENV, SY_DRIVE, NSYT };
 enum { LT_OFF, LT_LEVEL, LT_PITCH, LT_PAN, LT_DELAY, LT_DECAY, LT_TONE, LT_CHANCE, LT_FX, LT_SYN = LT_FX + NFX,
-       NLTGT = LT_SYN + NSYT };
-#define NLFO (NTRK + 1)                  /* 0: all tracks; 1..4: K S H P */
+       LT_ENG = LT_SYN + NSYT,               /* an engine's knobs 3..8 (1 and 2 are PITCH and DECAY) */
+       LT_CUTOFF = LT_ENG + 6, LT_ATTACK, LT_FDECAY, LT_FTYPE, LT_EQHZ, LT_EQDB,
+       LT_DMOD, LT_RATE, LT_AMOUNT, LT_SHAPE, LT_NATK, LT_LXR,   /* (as pl_engine.h's EM_*) */
+       LT_DSEND = LT_LXR + LXR_NPARAM, LT_VERB,   /* the lane's sends to the echo and the reverb */
+       LT_VCUT, LT_VRES, LT_VDEC, LT_VTYPE, LT_SUS, LT_REL,   /* the common filter and envelope (EM_VCUT..) */
+       LT_F2CUT, LT_F2RES, LT_F2TYPE, LT_F2ENV,              /* filter 2 */
+       LT_E2ATK, LT_E2DEC, LT_E2DEP, LT_E2DEST,              /* envelope 2 */
+       NLTGT };
+_Static_assert(LT_E2DEST - LT_VCUT == EM_E2DEST - EM_VCUT, "filter targets");
+_Static_assert(NLTGT <= LK_SRC, "lock targets");
+_Static_assert(LT_CUTOFF - LT_SYN + 1 == EM_CUTOFF && LT_LXR - LT_SYN + 1 == EM_LXR, "LFO targets");
+#define LFO_DRUM (NTRK + 1)              /* the first drum's own LFO */
+#define NLFO (LFO_DRUM + 4)              /* 0: all tracks; 1..4: B S M D; 5..8: D's kick, snare, hat, perc */
 #define NLRATE 8                         /* 1/16 1/8 1/4 1/2 1 2 4 8 bars, always on the tempo */
+#define NLFOS (NLFO * 2)                 /* two of each: n, and n + NLFO (LFO 2) */
+#define LFO_OF(n) ((n) % NLFO)           /* which one of them: all, a track, a drum */
 typedef struct { uint8_t shape, rate, tgt; int8_t dep; } lfo_t;   /* tgt LT_*; dep -100..100 */
 
 /* ------------------------------------------------------------ the song state (saved) */
@@ -106,30 +161,58 @@ typedef struct {
     uint8_t vol, comp, drive, verb;      /* 0..100 */
 } mix_t;
 
+typedef struct {                         /* the DELAY and REVERB pages (song-wide) */
+    uint8_t dfb, dtone;                  /* the delay: feedback 0..95 %, tone 0..100 */
+    uint8_t vdec, vtone;                 /* the reverb: decay 0 AUTO (with its amount) or 1..100, tone 0..100 */
+} space_t;
+#define DFB_MAX 95
+static const space_t SPACE_DEF = {55, 50, 0, 50};            /* as the effects sounded before they had pages */
+static inline float verb_rt(int dec) { return 0.3f * pl_exp2f(4.3219281f * (float)(dec - 1) / 99.0f); }   /* 0.3 .. 6 s */
+
 typedef struct {                         /* 1.3: a track's place in the mix (song-wide) */
     uint8_t lev;                         /* 0..100, 100 = as before */
     int8_t pan;                          /* -8..8 */
     uint8_t drive, verb;                 /* 0..100: its own drive, its reverb send (100 = as before) */
+    uint8_t floor;                       /* the drive set on the MIX page: ALGORITHM goes no lower */
+    uint8_t dly;                         /* 0..100: its delay send (the echo) */
 } tmix_t;
+
+typedef struct {                         /* a pattern's mix */
+    tmix_t tmix[NTRK];                   /* the track mixer (MIX, a track key held; ALGORITHM) */
+    tmix_t pmix[4];                      /* P1..P4 on top of P's own (MIX, a number key held) */
+    uint8_t slide[NLANE];                /* 0..100: each lane's slide (portamento) */
+    uint8_t swing;                       /* 50 straight .. 75: every second 16th comes late */
+} pmix_t;
+
+/* song mode: a list of rows, played top to bottom and round again */
+#define SONG_MAX 99
+#define SONG_REP_MAX 16
+typedef struct {
+    uint8_t pat;                         /* 0..15 */
+    uint8_t rep;                         /* 1..SONG_REP_MAX */
+    uint8_t mute;                        /* bits 0..3: B S M D muted; bits 4..7: D's drums */
+} songrow_t;
+typedef struct { uint8_t n; songrow_t row[SONG_MAX]; } songlist_t;   /* n >= 1 */
 
 typedef struct {
     pattern_t pat[SLOTS];
-    uint8_t song[SLOTS];                 /* 0 = empty position, else pattern 1..16 */
+    songlist_t list;
     uint8_t song_on;
     uint8_t bpm;
-    float fxamt[NFX];                    /* crank positions 0..1 */
+    float fxamt[NFX];                    /* crank positions 0..1 (TAPE: up to fx_amt_max) */
     mix_t mix;
-    float morph;                         /* 0..1, song-wide */
+    space_t space;
     /* 1.1: every pattern has its own kit; kown[n]: pattern n has one (else it takes the kit in use
      * the first time it plays or is shown) */
     shape_t shape[SLOTS][NTRK][4];
     sound_t kit[SLOTS][NTRK][4];
     uint8_t kown[SLOTS];
-    uint8_t swing;                       /* 50 straight .. 75: every second 16th comes late */
-    uint8_t rep[SLOTS];                  /* song: how often each position plays, 1..8 */
-    tmix_t tmix[NTRK];                   /* the track mixer (MIX, a track key held) */
-    lfo_t lfo[NLFO];                     /* 1.5: the LFOs (song-wide) */
+    lfo_t lfo[NLFOS];                    /* 1.5: the LFOs (song-wide) */
+    pmix_t mx[SLOTS];                    /* every pattern its own mix */
 } song_t;
+
+/* the mix of the pattern in use */
+#define MX (S.mx[Q.cur_slot])
 
 /* the kit of the pattern in use */
 #define KIT(ch, snd) (S.kit[Q.cur_slot][(ch)][(snd)])
@@ -137,6 +220,7 @@ typedef struct {
 
 typedef struct {                         /* a channel's runtime */
     uint8_t mute;
+    uint8_t smute;                       /* sounds muted, bit n = sound n + 1: their steps stay quiet (P only) */
     int pos, loop, shown, apos;
     step_t last;                         /* the next note: values a new step gets */
 } chan_t;
@@ -151,7 +235,8 @@ typedef struct {                         /* settings (saved with the user sounds
 } settings_t;
 
 extern song_t S;                         /* the working song */
-extern chan_t CH[NTRK];
+extern chan_t CH[NLANE];                 /* mute, smute, last: by track (0..3); pos, loop, shown, apos: by lane */
+static inline int snd_muted(int ch, int snd) { return (CH[ch].smute >> (snd & 3)) & 1; }
 extern settings_t SET;
 /* the Sync knob's order on the screen: OFF, MIDI IN, PULSE, BT OUT, BT IN (SET.sync: 0 off, 1 pulse, 3 MIDI IN, 4 BT OUT, 5 BT IN) */
 static const uint8_t SYNC_ORDER[5] = {0, 3, 1, 4, 5};
@@ -163,9 +248,10 @@ extern uint8_t user_used[NUSER];
 typedef struct {
     int playing;
     int cur;                             /* track 0..3 */
+    int drums_all;                       /* on D: all four drums picked (the D key), not one (a drum key) */
     int cur_slot;                        /* pattern 0..15 */
     int queued;                          /* -1 none */
-    int song_pos;
+    int song_pos;                        /* the playing row, 1-based (not started: the row before the next) */
     int run_from;
     uint32_t tick_count;
     uint32_t next_sample;
@@ -183,16 +269,15 @@ typedef struct {
     int rec_arm, erasing;
     int lane_pop[STEPS];
     /* step animation and hit times */
-    uint32_t hit_at[NTRK][STEPS];
+    uint32_t hit_at[NLANE][STEPS];
     int slot_pop;
     int capture;
     int sync_silent;
-    int solo;                            /* the solo track, -1 none (1.1) */
-    int song_left;                       /* bars the song position still plays */
-    int live_skip[NTRK];                 /* live recording put a note on this tick: not twice (-1) */
+    int song_play;                       /* which time through the row, from 1 (0: not started) */
+    int live_skip[NLANE];                 /* live recording put a note on this tick: not twice (-1) */
     /* the last scheduled ticks, for live recording: when they sound, which pattern, each track's step */
     uint32_t ring_t[16];
-    int8_t ring_slot[16], ring_pos[16][NTRK];
+    int8_t ring_slot[16], ring_pos[16][NLANE];
     int ring_head;
     /* evolve (the RANDOM page's generative mode): live variations over the pattern, never saved unless kept */
     int ev_amt;                          /* 0 off .. 100 */
@@ -200,9 +285,18 @@ typedef struct {
     int ev_face;                         /* the die in the header, 1..6 */
     int ev_fill;                         /* this bar is a fill */
     int ev_slot;                         /* the pattern the variation belongs to */
-    struct { int8_t op, arg; } ev[NTRK][STEPS];
+    struct { int8_t op, arg; } ev[NLANE][STEPS];
+    int ev_sub, ev_tonic;                /* this bar's turnaround (1 tritone, 2 Coltrane); the key's tonic, 0..11 from C */
 } seq_t;
 extern seq_t Q;
+/* the lane on screen: the track picked, on P the lane of its picked sound */
+static inline int cur_lane(void) { return lane_of(Q.cur, CH[TRK_PERC].last.snd); }
+static inline int trk_lane(int trk) { return lane_of(trk, CH[TRK_PERC].last.snd); }   /* any track's, as shown */
+static inline int all_drums(void) { return Q.cur == TRK_PERC && Q.drums_all; }
+static inline int lane_picked(int l) { return all_drums() ? l >= TRK_PERC : l == cur_lane(); }
+static inline int lane_silent(int l) { return CH[lane_trk(l)].mute || (l >= TRK_PERC && snd_muted(TRK_PERC, l - TRK_PERC)); }
+void one_sound(int slot);                 /* B S M: the sound each played goes to its slot 1 (old songs) */
+void p_split(pattern_t *p);              /* the notes on P1's lane go to the lanes of their sounds (old songs) */
 
 void seq_init(void);
 void seq_start(void);
@@ -223,9 +317,8 @@ void seq_trigger(int ch, const step_t *st, uint32_t when, float vm);
 #define KEYS_RANGE 60                    /* the keyboard: five octaves either way (OCT -3..+3) */
 void seq_hit_pit(int p);                /* the next audition / live note at this pitch (the keyboard) */
 void seq_audition(int ch, int snd);
-int ch_silent(int ch);
 void seq_hit_vol(int v);                 /* the next pad hits at volume v 1..8 (0: the track's own) */
-int seq_live_pad(int ch);                /* REC: a pad lands on the nearest step of its track; 1 = placed */                   /* muted, or quiet because another track plays solo */
+int seq_live_pad(int ch);                /* REC: a pad lands on the nearest step of its track; 1 = placed */
 void seq_enter_slot(int n, int before);  /* pattern n comes up: a pattern without a kit takes before's */
 uint32_t seq_swing_of(uint32_t tick);    /* how late that tick plays, samples */
 float fx_value(int k);                   /* held: live position, else recorded or live */
@@ -238,9 +331,13 @@ uint16_t fx_engine_mask(uint16_t bits);
 /* steps */
 step_t step_default(int ch);
 void step_place(int idx);                /* a note from CH[cur].last */
-int cond_index(const step_t *st);        /* 0..6 in COND */
+#define NSUBS 21                         /* ALL, then every pattern of 2, 3 and 4 passes that is not a shorter one */
+int cond_index(const step_t *st);        /* 0..NSUBS-1 in SUBS */
 void cond_set(step_t *st, int c);
-extern const int8_t COND[7][2];
+extern const int8_t SUBS[NSUBS][2];      /* {length, mask}: bit 0 the first pass */
+/* does the step sound on this pass of its lane? */
+static inline int sub_plays(const step_t *st, int loop) { return st->met <= 1 || ((st->mph >> (loop % st->met)) & 1); }
+void sub_text(const step_t *st, char *s); /* "*--*" (s: 5 bytes), "" when it plays every pass */
 
 /* sounds */
 void kit_send(int ch, int snd);          /* a sound of the pattern in use to the engine */
@@ -250,10 +347,16 @@ void kit_default(void);
 sound_t lab_factory(int n);
 #define LAB_TONE 4                       /* the synth voices' family (T, 2.2) */
 int lab_first(int fam);                  /* first factory sound of a family 0..3, LAB_TONE */
+int lab_home(int ch, int snd);           /* a slot's factory sound: on D by the drum (kick snare hat perc) */
 int lab_family(char f);
 void lab_changed(int ch, int snd);       /* a value moved: mark, send, audition */
 void lab_dice(int ch, int snd, int strength);   /* 1 nudge, 2 mix, 3 wild */
-void lab_roll(int ch, int snd);                  /* the kit dice: one slot, wide */
+void lab_roll(int ch, int snd);                  /* any preset of the slot's role (the kit dice, ENV's third tap) */
+/* what a sound is for: the drums by their family (LXR by its kit voice), the synths by the line they suit */
+enum { ROLE_KICK, ROLE_SNARE, ROLE_HAT, ROLE_PERC, ROLE_BASS, ROLE_SYNTH, ROLE_MELODY, NROLE };
+int lab_role(const sound_t *v);                  /* -1: none (saved by you, or made by the dice) */
+const char *lab_role_name(int role);
+void lab_source(const sound_t *v, char *buf, int cap);   /* where it comes from: CLASSIC, ANALOG K808, LXR KIT ... */
 void lab_revert(int ch, int snd);
 int lab_store_user(int ch, int snd, int slot);  /* -1: no free slot */
 int lab_browse(int ch, int snd, int dir);       /* PRESETS: next / previous sound; returns the list index */
@@ -271,14 +374,53 @@ typedef struct {
     const void *alt;                     /* per mod mode (rate, amount) */
 } labp_t;
 extern const labp_t LABP[ENG_NPARAM], LABP_S[ENG_NPARAM];   /* a drum's, a synth's (2.2) */
-extern const uint8_t LAB_COLS[5][4], LAB_COLS_S[5][4];       /* the edit grid: 255 = empty */
-extern const char *const LAB_COLNAME[5], *const LAB_COLNAME_S[5];
-static inline int lab_synth(const float *p) { return p[0] > 2.5f; }   /* a synth voice (2.2) */
+extern const uint8_t LAB_COLS[3][4], LAB_COLS_S[3][4];       /* the edit grid: 255 = empty */
+extern const char *const LAB_COLNAME[3], *const LAB_COLNAME_S[3];
+static inline int lab_synth(const float *p) { return p[0] > 2.5f && p[0] < 3.5f; }   /* a synth voice (2.2) */
+static inline int lab_engine(const float *p) { return p[0] > 3.5f && p[0] < 4.5f; }   /* an engine voice (pl_hort.h) */
+static inline int lab_lxr(const float *p) { return p[0] > 5.5f; }       /* an LXR voice (pl_lxr.h) */
+static inline int lab_model(const float *p) { return pl_clampi((int)(p[1] + 0.5f), 0, HORT_NMODEL - 1); }
+/* its steps are notes (a synth, the ACID engine): dice and humanize leave their pitch alone */
+/* what VOICE (knob 1) shows: 0 sine, 1 tri, 2 saw, 3 synth, the engines' categories (HCAT_*), last LXR */
+static inline int lab_voice(const float *p)
+{
+    if (lab_lxr(p)) return 4 + HORT_NCAT;
+    return lab_engine(p) ? 4 + hort_cat(lab_model(p)) : lab_synth(p) ? 3 : pl_clampi((int)(p[0] + 0.5f), 0, 2);
+}
+#define NVOICES (5 + HORT_NCAT)
+static inline int lab_tonal(const float *p) { return lab_synth(p) || (lab_engine(p) && lab_model(p) == HORT_ACID); }
+const labp_t *lab_row(const float *p, int k);          /* value k of this sound's kind (main loop only) */
+int lab_ncols(int ch, int snd);                        /* the edit grid's columns: 5, an engine 3 or 4 */
 static inline const labp_t *lab_rows(const float *p) { return lab_synth(p) ? LABP_S : LABP; }
 int lab_col(int ch, int snd, int col, int i);          /* the value in that place of the edit grid, 255 empty */
 const char *lab_colname(int ch, int snd, int col);
 const char *lab_rowname(int ch, int snd, int k);
 void lab_set(int ch, int snd, int k, int d);
+void lab_peek(int ch, int snd, const float *p);   /* show this sound in place of the slot's (0: the slot's again) */
+enum { LKT_NONE = -1, LKT_PIT = -2, LKT_LEN = -3, LKT_VOL = -4, LKT_PAN = -5, LKT_VOICE = -6, LKT_MODEL = -7 };
+int lab_lock_target(const float *p, int k);
+int lab_lock_choices(const float *p, int k, int *at, const char *const **names);
+int lab_ref(int idx, int *src, int *num);        /* a place in the preset list by what it is ... */
+int lab_ref_find(int src, int num);              /* ... and back (-1: not in this build) */
+void lab_list_params(int idx, float *p, uint8_t *x);
+/* the Filter and ADSR pages: the same eight controls on every sound */
+enum { EV_CUT, EV_RES, EV_TYPE, EV_ENV, EV_ATK, EV_DEC, EV_SUS, EV_REL, EV_CUT2, EV_RES2, EV_TYPE2, EV_ENV2, EV_E2ATK, EV_E2DEC, EV_E2DEP, EV_E2DEST };
+typedef struct { uint8_t type; float hz, res, oct, atk, dec, sus, rel; } envview_t;   /* type low band high bell comb form-u o a e i off */
+void snd_convert(sound_t *v);                    /* a synth from before the common envelope */
+void env_view(const sound_t *v, envview_t *o);
+void env_view2(const sound_t *v, envview_t *o);   /* filter 2 (a classic drum: its noise filter) */
+const char *env_label(const sound_t *v, int e);
+void env_text(const sound_t *v, int e, char *buf, int cap);
+float env_frac(const sound_t *v, int e, int *bipolar);
+void env_set(int ch, int snd, int e, int d);
+int env_target(const float *p, int e);
+int env_f2type_at(const sound_t *v);
+void env_view_e2(const sound_t *v, envview_t *o);   /* envelope 2's shape */
+int env_e2_idle(const sound_t *v);                  /* does it go to something that is off? 1 a filter, 2 the eq */
+int env_ftype_at(const sound_t *v);
+void lab_list_name(int idx, char *buf, int cap);
+int lab_lock_marks(int ch, int snd, int ref, int how);   /* did a sound lock change the voice (1), the model (2)? */
+int lab_lock_walk(int ch, int snd, int cur, int how, int dir);
 void lab_text(int ch, int snd, int k, char *buf, int cap);
 float lab_frac(int ch, int snd, int k, int *bipolar);
 
@@ -291,7 +433,7 @@ typedef struct { const char *name; } style_info_t;
 extern const int NSTYLES;
 const char *style_name(int i);
 void rnd_track(int ch);
-void rnd_kit(int only);                  /* -1 every channel */
+void rnd_kit(void);                      /* a fresh kit: drums on D's parts, synths on B S M */
 void rnd_new_cuts(void);
 /* evolve: the bar line (from the sequencer), the step a track plays now (the pattern's, varied), keep */
 void ev_bar(uint32_t bar);
@@ -304,6 +446,7 @@ int ev_any(void);                 /* a roll of everything: new hard edits shared
 enum { U_NONE, U_TRACK, U_PATTERN, U_SOUND, U_SONG, U_LANE, U_RANDOM };
 void undo_touch(int kind, int a, int b); /* before an edit of that target */
 const track_t *undo_track_base(int slot, int trk);
+const pattern_t *undo_pattern_base(int slot);
 void undo_break(void);                   /* the next touch starts a step of its own */   /* the copy before the run of edits on it still going, or 0 */
 void undo_tick(void);                    /* every frame: settle what changed */
 int undo_undo(char *label, int cap);
@@ -316,16 +459,39 @@ void pattern_clear(int slot);
 void pattern_copy(int dst, int src);
 void track_clear(int slot, int ch);
 void song_new(void);                     /* an empty song: demo pattern in 1 */
+void song_mutes(int row);                /* the row's mutes to the tracks */
+int song_row_playing(void);              /* the row sounding now, -1 none */
+void song_row_insert(int row);           /* a copy of this row below it */
+void song_row_delete(int row);           /* (the last one stays) */
+void song_row_swap(int a, int b);
 void mix_send(void);
 void lfo_default(void);                  /* every LFO off: sine, a bar, depth 50 */
 int lfo_any(void);                       /* an LFO aims at something */
-int lfo_of_track(int ch);
+int lfo_of_lane(int lane);
+int lfo_tgt_next(int n, int t, int dir); /* the next one offered after t, in the list's order (-1: none) */
+int lfo_tgt_pos(int t);                  /* t's place in that order */
 int lfo_tgt_shown(int n, int t);        /* ... and offered now (the synth's values: only with a synth on the track) */
 int lfo_tgt_ok(int n, int t);            /* LFO n may aim at t (a track's own: what one track can do) */                /* 1 an LFO plays on this track (its own or the one for all) */
+int lk_get(int slot, int lane, int step, int tgt);   /* a step's lock on tgt, 0: none */
+int lk_set(int slot, int lane, int step, int tgt, int val);   /* 0 removes; -1: no room */
+int lk_any(int slot, int lane, int step);
+void lk_clear_step(int slot, int lane, int step);
+void lk_clear_lane(int slot, int lane);
+void lk_move(int slot, int from, int to, int step);
+void lk_gc(int slot);                        /* locks of steps with no note go */
+int lk_sound(int slot, int lane, int step);  /* a step's sound lock: its place in the preset list, -1 none */
+int lk_set_sound(int slot, int lane, int step, int idx);   /* idx -1: its own sound again */
+void seq_lock_step(int step);                /* the step the next seq_trigger plays (-1: from the pointer) */
+uint32_t rnd_key_of(int slot);               /* the pattern's key as 12 bits, 0: nothing to tell it from */
+int rnd_note(const float *p, int tune, int pit);   /* the MIDI note sound p (tuned by tune) plays at step pitch pit */
+int rnd_key_step(const float *p, int tune, uint32_t key, int pit, int dir);   /* the next note up or down that fits it */
+int rnd_chord_step(const float *p, int tune, uint32_t key, int pit, int at, int dir);   /* ... chord 0..10 */
+int rnd_key_snap(int lane, int pit, int off);   /* a note moved by off semitones, kept in the pattern's key */
+int rnd_chord_snap(int lane, int pit, int want);   /* the chord (knob 0..127) nearest want that stays in key; -1: none */
 float lfo_wave(int n, float pos);        /* LFO n's wave at pos (steps since the start), -1..1 */
 float seq_pos_now(void);                 /* where the music is now, in steps; -1 stopped */
 extern const uint8_t LFO_RATE[NLRATE];   /* a cycle, in steps */
-void tmix_default(void);                 /* every track as before: full level, centre, no drive, full send */
+void tmix_default(void);                 /* every pattern: full level, centre, no drive, full send, straight */
 
 /* persistence (pl_store.c) */
 int store_song_size(void);

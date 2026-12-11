@@ -1,0 +1,22 @@
+# OCT- held + ALGORITHM: the delay send; OCT+: the reverb send; the page stays; a plain OCT tap still pages
+wait 4600
+tap S
+wait 100
+down OCT-
+turn ALGO 10
+wait 300
+shot snd_dly
+up OCT-
+wait 100
+tmix
+down OCT+
+turn ALGO -15
+wait 300
+shot snd_verb
+up OCT+
+wait 2000
+tmix
+shot snd_after
+tap OCT+
+wait 100
+shot snd_paged

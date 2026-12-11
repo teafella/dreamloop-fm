@@ -1,0 +1,43 @@
+# filter 2: its own page after filter 1; a drum's is its noise filter; locks, save and load
+wait 4600
+tap S
+setsnd 1 0 rubber
+tap w1
+tap ENV
+tap ENV
+tap ENV
+env2v
+turn K3 -1
+turn K3 -1
+turn K3 -1
+turn K3 -1
+turn K1 -40
+turn K2 30
+turn K4 10
+echo --- high pass on filter 2
+env2v
+down w1
+turn K1 -5
+turn K3 1
+up w1
+locks
+songtrip
+echo --- after save and load
+env2v
+locks
+tap ENV
+tap ENV
+echo --- round: filter 1 again
+shot f1
+tap ENV
+tap ENV
+shot f2
+tap K
+tap w1
+echo --- a drum: filter 2 is the noise filter
+env2v
+turn K3 1
+turn K1 -10
+turn K4 5
+env2v
+shot f2n

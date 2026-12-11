@@ -1,0 +1,31 @@
+# the filter types: low, band, high, bell, comb, the vowels, lpg, the shelves, off; a lock on one; kept in the song
+wait 4600
+tap w1
+wait 100
+tap ENV
+turn K1 -30
+turn K3 1
+turn K3 1
+turn K3 1
+envv
+turn K3 1
+turn K3 1
+envv
+turn K3 1
+turn K3 1
+envv
+down w1
+turn K3 -1
+up w1
+locks
+songtrip
+envv
+turn K3 1
+turn K3 1
+envv
+turn K3 1
+envv
+turn K3 1
+envv
+turn K3 1
+envv

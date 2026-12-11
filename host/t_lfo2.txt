@@ -1,0 +1,31 @@
+# LFO 1 and LFO 2: LFO, LFO again; both play, both on one target add up, both are saved
+wait 4600
+echo --- LFO 1 on all tracks: level
+tap LFO
+wait 100
+turn K1 1
+turn K4 4
+lfo
+echo --- LFO 2: pan
+tap LFO
+wait 300
+shot lfo2_off
+turn K1 3
+turn K4 4
+wait 100
+lfo
+wait 3000
+shot lfo2_on
+hitlog 6
+tap PLAY
+wait 1400
+tap PLAY
+echo --- both on level
+turn K1 -2
+lfo
+hitlog 4
+tap PLAY
+wait 900
+tap PLAY
+songtrip
+lfo

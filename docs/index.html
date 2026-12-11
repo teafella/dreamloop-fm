@@ -173,8 +173,9 @@
     <p class="lead"><b>PlayLoop FM</b> turns the M-VAVE FM-1 into a drum machine. Four tracks, sixteen steps,
       sixteen punch-in effects. Every sound is synthesized live. It is PlayLoop from the Playdate, rebuilt for the
       FM-1's keys and knobs.</p>
-    <p>The four tracks are <kbd>K</kbd> kick, <kbd>S</kbd> snare, <kbd>H</kbd> hat and <kbd>P</kbd> perc. Each
-      track has four sounds. The screen sits right above the keys: every column of steps lines up with its white
+    <p>The four tracks are <kbd>B</kbd> bass, <kbd>S</kbd> synth, <kbd>M</kbd> melody and <kbd>D</kbd> drum
+      machine. B, S and M play one sound each; D has four drums, D-K, D-S, D-H and D-P (kick, snare, hat, perc),
+      each with its own steps. The screen sits right above the keys: every column of steps lines up with its white
       key, and the bar at the bottom shows what <kbd>KNOB 1–4</kbd> do on this page.</p>
     <p class="note">For PlayLoop FM 2.1.1. Online, with the mirror: <a href="https://perplexon.github.io/playloop-fm/">perplexon.github.io/playloop-fm</a>.<span class="pdf"> <a href="playloop-fm-manual.pdf" download>Download this manual as a PDF</a>.</span></p>
   </section>
@@ -185,16 +186,16 @@
     <div class="cols">
       <table>
         <tr><td><kbd>WHITE 1–16</kbd></td><td>The 16 steps. Tap: note on or off. Hold + knob: edit the step.</td></tr>
-        <tr><td><kbd>K S H P</kbd></td><td>Pick a track. Stopped: you hear it; running: silent. With <kbd>REC</kbd>: play it in live.</td></tr>
-        <tr><td><kbd>1 2 3 4</kbd></td><td>The track's sound, heard only while stopped. With steps held: only those steps.</td></tr>
-        <tr><td><kbd>M</kbd></td><td>Tap: mute, tap again: play. Hold: solo, hold again: play. <kbd>M</kbd> + track key: mute that track.</td></tr>
+        <tr><td><kbd>B S M D</kbd></td><td>Pick a track. Stopped: you hear it; running: silent. With <kbd>REC</kbd>: play it in live.</td></tr>
+        <tr><td><kbd>K S H P</kbd></td><td>The four keys after <kbd>D</kbd>: its drums (kick, snare, hat, perc), from any track. With steps held on D: move them to that drum.</td></tr>
+        <tr><td><kbd>X</kbd></td><td>Mute, press again: play. <kbd>X</kbd> + track key: mute that track. On D a tap mutes only the selected drum (<kbd>X</kbd> + a drum key too); <kbd>X</kbd> + <kbd>D</kbd>: all of D.</td></tr>
         <tr><td><kbd>C</kbd></td><td>Hold: clear the page (track, pattern, effect lane).</td></tr>
         <tr><td><kbd>U</kbd></td><td>Undo. Hold: redo.</td></tr>
       </table>
       <table>
         <tr><td><kbd>KNOB 1–4</kbd></td><td>The four values at the bottom of the screen.</td></tr>
         <tr><td><kbd>SELECT</kbd></td><td>Tempo.</td></tr>
-        <tr><td><kbd>ALGORITHM</kbd></td><td>Morph: blend all sounds towards their targets.</td></tr>
+        <tr><td><kbd>ALGORITHM</kbd></td><td>Level of the picked track, or of the picked drum (<kbd>D</kbd> picks all four). At 100, turn further for its drive; turning back first takes off the drive it added. A drive set on the mix page stays. Hold <kbd>OCT−</kbd> and turn for its delay send, or <kbd>OCT+</kbd> for its reverb send (the reverb is heard with the master reverb up, mix page knob 4).</td></tr>
         <tr><td><kbd>PRESETS</kbd></td><td>Browse sounds: factory first, then your own.</td></tr>
         <tr><td><kbd>MASTER</kbd></td><td>Volume.</td></tr>
         <tr><td><kbd>OCT− OCT+</kbd></td><td>Page back and on. Both together: help.</td></tr>
@@ -207,12 +208,12 @@
     <h2 data-caps="FIRST BEAT">First beat</h2>
     <ol>
       <li>Press <kbd>PLAY</kbd>. The playhead runs along the steps.</li>
-      <li>Press <kbd>K</kbd> and tap white keys <kbd>1</kbd> <kbd>5</kbd> <kbd>9</kbd> <kbd>13</kbd>. Four on the floor.</li>
-      <li>Press <kbd>S</kbd> and tap <kbd>5</kbd> and <kbd>13</kbd>. Press <kbd>H</kbd> and tap every other key.</li>
-      <li>Hold a step and turn <kbd>KNOB 1</kbd> to make it softer, <kbd>KNOB 2</kbd> for a ratchet.</li>
+      <li>Press <kbd>K</kbd> (kick, just after <kbd>D</kbd>) and tap white keys <kbd>1</kbd> <kbd>5</kbd> <kbd>9</kbd> <kbd>13</kbd>. Four on the floor.</li>
+      <li>Press the drum <kbd>S</kbd> (snare) and tap <kbd>5</kbd> and <kbd>13</kbd>. Press <kbd>H</kbd> (hat) and tap every other key.</li>
+      <li>Hold a step and turn <kbd>ALGORITHM</kbd> to make it softer, <kbd>KNOB 2</kbd> for a ratchet.</li>
       <li>Hold <kbd>FX</kbd> and press white keys: punch-in effects over the beat.</li>
       <li>Out of ideas? Press <kbd>ARP</kbd>, then <kbd>ARP</kbd> again: the dice write a new pattern for the track, and a long press rolls everything, kit included. You can even choose style and density with the dials.</li>
-      <li>Like the pattern but want it to breathe? Hold a track key (<kbd>K</kbd> <kbd>S</kbd> <kbd>H</kbd> <kbd>P</kbd>) and press <kbd>ARP</kbd>: every note of that track gets a little of its own volume, pitch, delay and pan. Press again right away for more (nudge, mix, wild). The notes stay where they are, and one <kbd>U</kbd> brings it all back.</li>
+      <li>Like the pattern but want it to breathe? Hold a track key (<kbd>B</kbd> <kbd>S</kbd> <kbd>M</kbd> <kbd>D</kbd>) and press <kbd>ARP</kbd>: every note of that track gets a little of its own volume, pitch, delay and pan. Press again right away for more (nudge, mix, wild). The notes stay where they are, and one <kbd>U</kbd> brings it all back.</li>
     </ol>
   </section>
 
@@ -222,16 +223,16 @@
       <kbd>SELECT</kbd> picks one, let go to jump there. With no step held, the knobs set the next note you place.</p>
     <table>
       <tr><th>BUTTON</th><th>PAGE</th><th>KNOB 1 · 2 · 3 · 4</th></tr>
-      <tr><td><kbd>HOME</kbd></td><td>Step</td><td>Level · Ratchet (1–6 hits) · Chance · Loops (play only on loop n of m)</td></tr>
-      <tr><td><kbd>HOME</kbd> again</td><td>Tracks</td><td>Length of K · S · H · P. A white key ends the picked track there. Hold a track key + knob: its clock, x2 · x1 · /2 · /4 (1/32 to 1/4), shown under its length.</td></tr>
-      <tr><td><kbd>SCL</kbd></td><td>Pitch, held: keyboard</td><td>Note · Octave · Bend · Bend rate</td></tr>
-      <tr><td><kbd>LFO</kbd></td><td>Groove</td><td>Delay · Pan · Note length · Swing (whole song)</td></tr>
-      <tr><td><kbd>LFO</kbd> again</td><td>LFO</td><td>Target · Shape · Rate · Depth of one LFO (see LFO below).</td></tr>
-      <tr><td><kbd>ENV</kbd></td><td>Sound</td><td>Tune · Decay · Tone · Morph target. <kbd>ENV</kbd> again: roll the dice on the sound, gently first, then harder. Hold <kbd>ENV</kbd>: roll the whole kit, wide (all 16 sounds, each its own way; the notes stay).</td></tr>
-      <tr><td><kbd>EDIT</kbd></td><td>Synth</td><td>The sound's parameters, in five columns. <kbd>EDIT</kbd> again: next column. A synth voice has its own (see Synth voices).</td></tr>
-      <tr><td><kbd>ARP</kbd></td><td>Random</td><td>Style · Density · Evolve · Every. <kbd>ARP</kbd> again: roll the track. Hold: roll everything, kit included.</td></tr>
+      <tr><td><kbd>HOME</kbd></td><td>Step</td><td>Length (trigger length) · Ratchet (1–6 hits) · Chance · Subseq: which passes round the pattern the step plays on, shown as ◆ (plays) and _ (rests), 2, 3 or 4 passes long (◆_, ◆__◆, ◆◆_◆ …)</td></tr>
+      <tr><td><kbd>HOME</kbd> again</td><td>Tracks</td><td>All seven lanes. Press B · S · M or K · S · H · P to pick one, or D for all four drums: KNOB 1 its length, KNOB 2 its speed, x2 · x1 · /2 · /4 (1/32 to 1/4), shown under its length; KNOB 3 <b>slide</b> (portamento): each note comes in from the last one's pitch, 10 ms to 1 s, any sound (a lane each); KNOB 4 swing. Slide and swing are the pattern's own, like its mix. A white key ends the picked lane there.</td></tr>
+      <tr><td><kbd>SCL</kbd></td><td>Pitch, held: keyboard</td><td>Note · Octave</td></tr>
+      <tr><td><kbd>LFO</kbd></td><td>LFO 1</td><td>Target · Shape · Rate · Depth of one LFO (see LFO below).</td></tr>
+      <tr><td><kbd>LFO</kbd> again</td><td>LFO 2</td><td>A second set, the same way.</td></tr>
+      <tr><td><kbd>ENV</kbd></td><td>Filters, envelopes</td><td>The same on every sound. <b>Filter 1</b>, with its curve: Cutoff · Resonance · Type · Env amt (how far the envelope moves the cutoff; the dotted curve is where it goes). Types: low, band, high, <b>bell</b> (a boost at the cutoff), <b>comb</b> (pitched at the cutoff, from 86 Hz up; resonance is its feedback), <b>form-u, form-o, form-a, form-e, form-i</b> (a vowel each; cutoff fully up is the vowel itself, turning it down slides it lower), <b>lpg</b> (a low pass gate: tone and level close with the envelope), <b>lo shelf, hi shelf</b> (the resonance knob is their Gain, -18 to +18 dB), off. <kbd>ENV</kbd> again: <b>ENV 1</b>, with the envelope's shape: Attack · Decay · Sustain · Release. A note with sustain is held for the step's trigger length, then releases. <kbd>ENV</kbd> again: <b>Filter 2</b>, a second filter after the first: low, band, high, bell, lo shelf, hi shelf, off (on a classic drum it is the noise filter). <kbd>ENV</kbd> again: <b>ENV 2</b>: Attack · Decay · Depth · To. To: off, filt 1, res 1, filt 2, res 2, pitch, level, pan, drive, noise, timbr, harm, morph, eq hz, eq db (EQ frequency needs some EQ gain), color, sub (synth), amount, rate (classic drum), and then the voice's own knobs that can move while a note sounds: an LXR drum's settings, Plaits' aux and lpg, SKIN's and ACID's knobs. The other drum engines fix their knobs when a note starts; LFOs and locks reach those. It starts where the voice already had a second envelope: a classic drum's noise, an LXR drum's pitch (no attack), Plaits' timbre (depth only), a synth's filter. While the shown sound plays, a line and dot ride the envelope, and the filter curve moves with it. Hold <kbd>ENV</kbd>: another preset of the track's role (bass, synth, melody, or the drum's). Turning <kbd>PRESETS</kbd> shows each sound's role.</td></tr>
+      <tr><td><kbd>EDIT</kbd></td><td>Synth</td><td>The sound's parameters, in columns, under a live scope of its voice. <kbd>EDIT</kbd> again: next column. A synth voice has its own (see Synth voices).</td></tr>
+      <tr><td><kbd>ARP</kbd></td><td>Random</td><td>Style · Density · Evolve · Every. Rolled lines stay in the key of the others. Rolls also write sub-sequences that suit the style (more of them at higher density). Evolve varies each track by its role and keeps B, S and M in key; past 60 % some phrases end on a tritone substitution, past 85 % (major keys) on Coltrane changes. <kbd>ARP</kbd> again: roll what is picked, by its role: a track, all four drums (<kbd>D</kbd>) or one drum (its drum key). Hold: roll everything, with a preset of each track's and drum's role.</td></tr>
       <tr><td><kbd>FX</kbd></td><td>Punch-in</td><td>The knobs bend the effects. <kbd>KNOB 4</kbd>: amount of the held effect.</td></tr>
-      <tr><td><kbd>GLO</kbd></td><td>Mix</td><td>Level · Compressor · Drive · Reverb for the sum, the track rail beside it. Hold <kbd>K</kbd> <kbd>S</kbd> <kbd>H</kbd> <kbd>P</kbd>: the knobs set that track’s Level · Pan · Drive · Reverb send (saved with the song).</td></tr>
+      <tr><td><kbd>GLO</kbd></td><td>Mix</td><td>Level · Compressor · Drive · Reverb for the sum, the track rail beside it. Tap <kbd>B</kbd> <kbd>S</kbd> <kbd>M</kbd> <kbd>D</kbd> (again: back to the sum), or <kbd>K S H P</kbd> for one drum of D (again: back to the sum); holding a key does the same only while held. The knobs then set its Pan · Drive · Delay send · Reverb send (saved with the song; its level is on <kbd>ALGORITHM</kbd>). The delay is the ECHO punch-in's, at the time set there.</td></tr>
       <tr><td><kbd>GLO</kbd> again</td><td>Setup</td><td>Colors · USB out · LEDs · Sync (see Connect)</td></tr>
       <tr><td><kbd>SEQ</kbd></td><td>Pattern</td><td>16 patterns on the white keys. Hold one and tap another: copy. Hold one and press <kbd>ENV</kbd>, then <kbd>ENV</kbd> again: its kit goes to all 16 patterns (notes kept).</td></tr>
       <tr><td><kbd>SEQ</kbd> again</td><td>Song</td><td>Pattern · Repeats per position. Hold <kbd>SEQ</kbd>: fill the song with every pattern that has notes.</td></tr>
@@ -246,32 +247,53 @@
   </section>
 
   <section>
+    <h2 data-caps="DRUM ENGINES">Drum engines</h2>
+    <p>A sound slot can also be one of the 44 drum engines of
+      <a href="https://github.com/DeadActive/hortator">Hortator</a>, all synthesized live, with 147 of its presets.
+      Pick a track and sound, press <kbd>EDIT</kbd>, and turn <b>VOICE</b> (knob 1) up to <b>ENGINE</b>: the slot
+      gets the first engine sound for that track, and <kbd>PRESETS</kbd> goes on through the others.</p>
+    <table>
+      <tr><th>COLUMN</th><th>KNOB 1 · 2 · 3 · 4</th></tr>
+      <tr><td>ENGINE</td><td>Voice · Model · Tune · the model's next knob (its decay, and an attack or filter it has, are on the ENV 1 and Filter pages)</td></tr>
+      <tr><td>MORE, EXTRA</td><td>The model's own knobs, under its names</td></tr>
+      <tr><td>OUT</td><td>EQ · EQ gain · Drive · Level</td></tr>
+    </table>
+    <p>Steps, filters and envelopes, mixer, effects, LFOs and dice work as with the other voices. Any knob can be locked per step (see Parameter locks). The dice keep the model. Two sounds of the same model morph smoothly, others switch
+      half way.</p>
+    <p><b>ACID</b> is a bass line: <b>Gate</b> sets how long a note is held (64 is one step), a note that arrives
+      while the last is still held slides into it, and a step at full volume is accented.</p>
+    <p><b>LFOs:</b> an engine's knobs are targets, set for each note. A track's own LFO shows the knob's name (SNAP,
+      SWEEP, HARM ..), the LFO for all tracks KNOB 3 to KNOB 8. A knob that is a cutoff, resonance, noise or attack is
+      listed under that shared name; CLIP and DIST are their own, apart from DRIVE at the output.</p>
+    <p>K808, K909 and RIM have their own <b>Drive</b> knob, so their OUT column has no second one.</p>
+    <p class="note">A song with engine sounds needs this
+      version of PlayLoop FM.</p>
+  </section>
+
+  <section>
     <h2 data-caps="SYNTH VOICES">Synth voices</h2>
     <p>Any sound slot can be a synth that plays notes: bass lines, plucks, leads, pads. Turn <kbd>PRESETS</kbd>
       past the percussion to the T sounds (T01 rubber to T12 grit), or on the Synth page turn <b>VOICE</b> (knob 1 of
       the first column) up to <b>SYNTH</b>; turned back down it is a drum again. A synth sits in a track like any
       other sound, so a track can mix drums and notes.</p>
-    <p>The steps play the notes: <b>Note</b> and <b>Octave</b> on the Pitch page (<kbd>SCL</kbd>), the length on the
-      Groove page. On a synth, <b>Bend</b> becomes <b>Filter</b>, how far each note opens the filter (0 none,
-      negative closes it), and <b>Rate</b> becomes <b>F.Decay</b>, how long that takes: an accent per step.
-      Tune, Decay, Tone (the filter) and Morph on the Sound page, the LFOs, FM, PITCH and the dice work on it too;
-      the dice keep its notes.</p>
+    <p>The steps play the notes: <b>Note</b> and <b>Octave</b> on the Pitch page (<kbd>SCL</kbd>), the length on
+      the Step page. For an accent on one step, hold it and turn <b>Env amt</b> on the Filter page or <b>Decay</b> on the ENV 1
+      page. The LFOs, FM, PITCH and the dice work on it too; the dice keep its notes.</p>
     <p><b>Keyboard:</b> hold <kbd>SCL</kbd> on any page, or tap it again on the Pitch page. The screen shows a piano
       with a black KEYBOARD banner and the title reads KEYS; the <kbd>SCL</kbd> light blinks slowly all the while. Now all 27 keys play
       the selected track chromatically, the C key (the fifth white key) its own note. <kbd>OCT-</kbd> and
-      <kbd>OCT+</kbd> shift an octave (±3; a step keeps notes from two octaves down to three up, higher ones are recorded an octave lower), KNOB 1 picks the track, KNOB 2 the octave, KNOB 3 and 4 stay the next
-      note's bend (Filter on a synth). With <kbd>REC</kbd> on and playing, each note lands on the nearest step with
+      <kbd>OCT+</kbd> shift an octave (±3; a step keeps notes from two octaves down to three up, higher ones are recorded an octave lower), KNOB 1 picks the track, KNOB 2 the octave, With <kbd>REC</kbd> on and playing, each note lands on the nearest step with
       its pitch. <kbd>FX</kbd> held still fires the punch-ins. <kbd>SCL</kbd> again, or any other page: the keys
       are steps again.</p>
     <p>A synth is one of four <b>machines</b>, each with its own Color. All of them drift a little, like two analogue
-      oscillators, and run warm into the filter. The filter envelope also moves the machine's timbre, so a note
+      oscillators, and run warm into the filter. The envelope also moves the machine's timbre, so a note
       opens and settles.</p>
     <ul>
       <li><b>DUAL</b> Two saws. Color up to half: the second one detunes, up to 30 cents. Past half: a sync voice
-        sweeps in, its pitch ratio falling with the filter envelope (the classic sync lead).</li>
+        sweeps in, its pitch ratio falling with the envelope (the classic sync lead).</li>
       <li><b>PULSE</b> Two pulses a few cents apart, each breathing on its own slow PWM. Color narrows them.</li>
       <li><b>TONE</b> Phase-modulated sines: Color is the FM, from a pure sine through electric piano and brass to
-        bells. The brightness falls with the filter envelope.</li>
+        bells. The brightness falls with the envelope.</li>
       <li><b>BITS</b> A chip. Color goes from a 4-bit triangle to stepped pulses (50, 25, 12.5 %), with fewer
         steps per cycle as it goes up: from clean to crumbled. Its sub is square.</li>
     </ul>
@@ -280,42 +302,57 @@
       <tr><td>OSC</td><td>Voice · Note (the key it plays, a C) · Machine (dual, pulse, tone, bits) · Color (what moves in
         the machine, see above)</td></tr>
       <tr><td>MORE</td><td>Sub (an octave below) · Noise · Glide (slides from the note before, when that still sounds)</td></tr>
-      <tr><td>FILTER</td><td>Low, band or high pass · Cutoff · Resonance · Envelope (octaves up, or down)</td></tr>
-      <tr><td>ENV</td><td>Attack · Decay · Filter decay</td></tr>
       <tr><td>OUT</td><td>EQ · EQ gain · Drive · Level</td></tr>
     </table>
-    <p><b>In the dice:</b> holding <kbd>ARP</kbd> on RANDOM (everything and the kit) now and then puts a synth on P,
-      written for the style: off-beat basses and stabs in four, acid in electro, kick-locked basses in hip hop, dub
-      and garage, a reese in dnb, bells and arps in idm, pads in ambient. One key per pattern; slot 2 is a brighter
-      take of it (MORPH opens the synth), slots 3 and 4 stay percussion. Rolling P alone writes a new line in the
-      same key. Most rolls still give plain drums.</p>
-    <p><b>Morph:</b> a synth morphs smoothly to another synth of its track. If its morph target is a drum,
-      it morphs to its own open take instead: filter wide open, more colour and bite.</p>
+    <p><b>In the dice:</b> B gets a bass, S chords or stabs and M a melody, written for the style in one key; D's
+      drums get kick, snare, hat and perc patterns. Rolling one track keeps the key.</p>
+    <p><b>Morph:</b> the <b>MORPH</b> punch-in blends each of D's sounds towards its morph target, another of the four.</p>
     <p class="note">Each track plays one note at a time. A song with synth sounds needs PlayLoop FM 2.2 or later.</p>
   </section>
 
   <section>
+    <h2 data-caps="LOCKS">Parameter locks</h2>
+    <p>Hold one or more steps and turn a control: only those steps change.</p>
+    <ul>
+      <li><kbd>ALGORITHM</kbd>: the step's level, on any step page.</li>
+      <li><b>Filter, ENV and Synth pages:</b> every value of the sound. With the step held each control shows the
+        value the step will play, and the ones it has its own value for are inverted. Turn back to remove one.</li>
+      <li><b>Mix page:</b> pan, drive, delay send, reverb send (the delay and reverb need the sends to be heard:
+        master reverb up for the reverb).</li>
+      <li><kbd>PRESETS</kbd>, or the voice or model knob: the step plays another sound.</li>
+      <li>Hold the step and press <kbd>CLEAR</kbd>: its locks go. A step with locks has a cut corner.</li>
+    </ul>
+    <p>Notes stay in the key your bass, synth and melody lines are in, and show by name; kick, snare and hat move
+      in semitones. The keyboard (<kbd>SCL</kbd>) still enters any note. A pattern holds 64 locks (a sound lock
+      counts two).</p>
+  </section>
+
+  <section>
     <h2 data-caps="LFO">LFO</h2>
-    <p>Waves that move things for you, always on the tempo. Press <kbd>LFO</kbd> twice (or pick LFO in the page map).
-      There are five: one for <b>all tracks</b> (the top row) and one of each track's own. The knobs set the one
-      framed: all tracks, until you tap <kbd>K</kbd> <kbd>S</kbd> <kbd>H</kbd> <kbd>P</kbd>. Tap the same key again
+    <p>Waves that move things for you, always on the tempo. Press <kbd>LFO</kbd> (or pick it in the page map); press it again for LFO 2.
+      There are two sets of nine, LFO 1 and LFO 2: one for <b>all tracks</b> (the top row), one of each track's own, and one for each drum of D: hold its key (<kbd>K</kbd> <kbd>S</kbd> <kbd>H</kbd> <kbd>P</kbd>) and turn, or tap to pick it. D's tab shows them as small squares, with a dot where one is on. The knobs set the one
+      framed: all tracks, until you tap <kbd>B</kbd> <kbd>S</kbd> <kbd>M</kbd> <kbd>D</kbd>. Tap the same key again
       for all tracks. Holding a track key while you turn works too.</p>
     <ul>
-      <li><kbd>KNOB 1</kbd> Target. On the notes: level, pitch, pan, delay, decay, tone, chance. Then the punch-in
-        effects, each with its picture. A track's own LFO only offers what works on one track: REPEAT, ROLL, SKIP
-        (its steps) and FM, PITCH, MORPH (its notes). The LFO for all tracks offers all 16: FILTER, CRUSH, FUZZ, RING
-        sweep the whole mix; REVERSE, TAPE, ECHO, SPEW, SWEEP, HALF, REPEAT, ROLL, SKIP switch on in the top of the
-        wave, at their own setting from the FX page. When the track (or, for all tracks, any track) has a synth,
-        the synth's own values follow: MACHINE, COLOR, SUB, NOISE, GLIDE, RESO, F.ENV, DRIVE, set afresh for each
-        note.</li>
+      <li><kbd>KNOB 1</kbd> Target, in three groups, each with its picture. <b>Notes:</b> level, pitch, pan, nudge,
+        decay, chance (and tone on the classic drums). <b>Sound:</b> everything the track's voice has, set afresh for
+        each note: cutoff, resonance, filter type, attack, drive, EQ, and what is its own (a synth's machine, color,
+        envelope and so on; an engine's knobs; an LXR drum's settings). Each thing is listed once, and only where the
+        sound has it. <b>Punch-ins:</b> a track's own LFO offers what works on one track: REPEAT, ROLL, SKIP, FM, and on
+        D also SND MORPH. The LFO for all tracks offers the others too: FILTER, CRUSH, FUZZ, RING sweep the whole mix;
+        REVERSE, TAPE, ECHO, SPEW, SWEEP, HALF, REPEAT, ROLL, SKIP switch on in the top of the wave, at their own
+        setting from the FX page.</li>
       <li><kbd>KNOB 2</kbd> Shape: sine, triangle, ramp, square, S+H (a new value each cycle), drift (a slow random
-        glide), per hit (a new value for every note).</li>
+        glide), per hit (a new value for every note), step (nothing for the first half, then the depth: say, a melody
+        moved up every other bar).</li>
       <li><kbd>KNOB 3</kbd> Rate: 1/16 to 8 bars per cycle.</li>
       <li><kbd>KNOB 4</kbd> Depth, -100 to +100 (minus turns the wave over). For switching effects it sets how
         often they come on.</li>
     </ul>
     <p>Each row shows its wave with a dot where the music is. A <b>∿</b> in the top bar means an LFO is at work. The
       LFOs are saved with the song. A punch-in you hold by hand wins over its LFO.
+      An LFO on pitch keeps B, S, M and the tuned perc in the pattern's key (guessed from the notes of B, S and M, as
+      the dice do), and one on the HARM of a chord engine only picks chords that fit it.
       A track's own REPEAT or ROLL that starts where the track has no note holds on to its last note, so it never goes
       silent. A REPEAT or ROLL punched in for all tracks takes the tracks with a note where it starts; where none
       has one, the last moment that sounded.</p>
@@ -359,7 +396,7 @@
         <table>
           <tr><td><kbd>BOTH</kbd></td><td>Speaker, headphones and USB.</td></tr>
           <tr><td><kbd>ONLY</kbd></td><td>Silent on the device while a computer records.</td></tr>
-          <tr><td><kbd>STEMS</kbd></td><td>Six channels to the computer: K S H P and the mix.</td></tr>
+          <tr><td><kbd>STEMS</kbd></td><td>Six channels to the computer: B S M D and the mix.</td></tr>
           <tr><td><kbd>GRID</kbd></td><td>A controller on the FM-1's USB port plays along.</td></tr>
           <tr><td><kbd>DRUM</kbd></td><td>A pad controller plays the tracks.</td></tr>
         </table>
@@ -376,19 +413,18 @@
         <p><b>Launchpad</b> Mini MK3, Pro MK3 or X, and <b>monome grid</b> (64 or 128), in <kbd>GRID</kbd>: steps on
           top, punch-ins below them; track select, mute and the four drum pads (K S over H P, played live, recorded with
           <kbd>REC</kbd>) beside the steps; the 16 patterns bottom right, in orange against the yellow punch-ins: tap
-          one to play it next (at the bar line, it blinks until then; at once when stopped). Morph in the right column.
+          one to play it next (at the bar line, it blinks until then; at once when stopped).
           Hold a track pad and tap a step: the track ends there. Top row: play, REC, the arrows <b>left</b> and
-          <b>right</b> (blue) undo and redo as the FM-1's UNDO, <b>Drums</b> (red) rolls the whole kit wide as holding
-          <kbd>ENV</kbd> on SOUND, <b>Keys</b> (orange) rolls the whole pattern with its kit as holding <kbd>ARP</kbd>
+          <b>right</b> (blue) undo and redo as the FM-1's UNDO, <b>Drums</b> (red) gives every track and drum a new preset of its role, <b>Keys</b> (orange) rolls the whole pattern with its kit as holding <kbd>ARP</kbd>
           on RANDOM. On a monome 128 the right half's first six pads: play, REC, pattern dice, kit dice, undo, redo. <b>SMC-PAD</b>: punch-ins in <kbd>GRID</kbd>, the four
-          middle pads play K S H P in <kbd>DRUM</kbd>; press both lower corner pads to switch. The FM-1 gives no
+          middle pads play B S M D in <kbd>DRUM</kbd>; press both lower corner pads to switch. The FM-1 gives no
           power: use a powered USB-C hub with PD passthrough. GRID and DRUM reset at power-on.</p>
         <h3>Notes in</h3>
-        <p>A drum pad (Roland SPD, a drum module) on the MIDI IN jack, or a computer over USB, plays K S H P with
-          velocity; with <kbd>REC</kbd> on, the hits are recorded. Channel: <b>Setup</b>, hold <kbd>K</kbd> and turn
+        <p>A drum pad (Roland SPD, a drum module) on the MIDI IN jack, or a computer over USB, plays D's drums with
+          velocity; with <kbd>REC</kbd> on, the hits are recorded. Channel: <b>Setup</b>, hold <kbd>B</kbd> and turn
           KNOB 4 (<kbd>OFF</kbd>, 1–16; default 10). General MIDI drums go where they belong: 36 kick, 38/40 snare,
-          37 rim, 39 clap, 42/44/46 hats, 49 crash (H), toms on P. Any other note: note mod 16, in the order
-          K1–K4, S1–S4, H1–H4, P1–P4. Setup shows the last note and where it went. A DIN pad needs a DIN-to-3.5 mm
+          37 rim, 39 clap, 42/44/46 hats, 49 crash (D-H), toms on D-P. Any other note: note mod 16, in the order
+          B, S, M by fours, then D-K, D-S, D-H, D-P. Setup shows the last note and where it went. A DIN pad needs a DIN-to-3.5 mm
           MIDI adapter (the same as for clock).</p>
       </div>
     </div>

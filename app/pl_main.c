@@ -112,7 +112,7 @@ void pl_app_frame(const pl_input_t *in_raw, uint32_t ms)
         eng_meter_t m;
         float lv[4];
         int r;
-        float pk[NTRK];
+        float pk[ENG_NCH];
         eng_meter_levels(&m);
         eng_track_peaks(pk);
         lv[0] = m.out * 0.6f; lv[1] = m.gr * 1.4f; lv[2] = m.heat * 0.7f; lv[3] = m.verb * 0.9f;
@@ -124,8 +124,9 @@ void pl_app_frame(const pl_input_t *in_raw, uint32_t ms)
         }
         if (frame % 48 == 0) {
             eng_meter(&m);
-            g_fmt(U.load_txt, sizeof U.load_txt, "DSP %d%%  MAX %d%%", (int)(m.load_avg * 100.0f + 0.5f),
-                  (int)(m.load_peak * 100.0f + 0.5f));
+            g_fmt(U.load_txt, sizeof U.load_txt, "DSP %d%%  MAX %d%% x%d", (int)(m.load_avg * 100.0f + 0.5f),
+                  (int)(m.load_peak * 100.0f + 0.5f), eng_core2(0) > 0 ? 2 : 1);
+            if (m.load_peak > 0.97f) toast("cpu full: lighter voices");
         }
     }
     ui_frame(&in);

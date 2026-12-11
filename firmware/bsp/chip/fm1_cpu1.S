@@ -18,11 +18,11 @@ fm1_cpu1_entry:
 	reti = fm1_cpu1_main
 	rti
 
-	.section .bss.fm1_cpu1_stack,"aw",@nobits
+	.section .ram_buf.fm1_cpu1_stack,"aw",@nobits	/* PlayLoop FM: in the RAM code area (RAM is full) */
 	.balign 8
 	.globl fm1_cpu1_ustack
 fm1_cpu1_ustack:		/* after rti CPU1 runs on this one: the jobs' (FM1_CPU1_USTACK_WORDS; marked at start) */
-	.space 2816
+	.space 4096
 fm1_cpu1_ustack_top:
 	.space 256		/* exceptions only (no interrupts on this core) */
 	.globl fm1_cpu1_sstack_top

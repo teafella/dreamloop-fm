@@ -72,7 +72,7 @@ enum { FM1_CPU1_MISREAD = 1, FM1_CPU1_LATE = 2, FM1_CPU1_BARRED = 3, FM1_CPU1_FA
 
 extern void fm1_cpu1_entry(void);                       /* fm1_cpu1.S */
 extern uint32_t fm1_cpu1_ustack[], fm1_cpu1_sstack_top[];
-#define FM1_CPU1_USTACK_WORDS (2816u / 4u)              /* (fm1_cpu1.S) */
+#define FM1_CPU1_USTACK_WORDS (4096u / 4u)              /* (fm1_cpu1.S; PlayLoop FM: the engines' jobs) */
 #define FM1_CPU1_MARK 0x43314D4Bu                       /* "C1MK": how deep its stack has gone */
 
 typedef void (*fm1_cpu1_fn)(uint32_t);

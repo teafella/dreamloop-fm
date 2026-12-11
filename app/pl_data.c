@@ -5,7 +5,7 @@
 
 /* family, name, then wave, freq, oAtk, oDec, mMode, mRate, mAmt, fMode, nFreq, nQ, nShape, nAtk,
  * nDec, mix, dist, eqFreq, eqGain, level */
-const factory_t LAB_F[] = {
+static const factory_t LAB_F[] = {
     {'K', "kick", {0, 52, 0, 0.45f, 0, 0.1f, 30, 0, 3000, 0.7f, 0, 0, 0.03f, 0.08f, 0.35f, 90, 3, 1}},
     {'K', "long kick", {0, 46, 0, 1.4f, 0, 0.16f, 20, 0, 2000, 0.7f, 0, 0, 0.02f, 0.04f, 0.2f, 60, 3, 1}},
     {'K', "zap kick", {1, 55, 0, 0.5f, 0, 0.5f, 44, 0, 2000, 0.7f, 0, 0, 0.02f, 0, 0.5f, 100, 2, 0.9f}},
@@ -69,10 +69,35 @@ const factory_t LAB_F[] = {
     {'T', "chip", {3, 523.25f, 0, 0.3f, 3, 0.68f, 0.3f, 0, 12000, 0.7f, 0, 0, 0.2f, 0, 0, 0, 0, 0.7f}},
     {'T', "grit", {3, 65.41f, 0, 0.5f, 3, 0.95f, 0.5f, 0, 1900, 3, 2.2f, 0, 0.2f, 0, 0.6f, 0, 0, 0.85f}},
 };
-const int LAB_NF = (int)(sizeof LAB_F / sizeof LAB_F[0]);
+
+/* Hortator's engines (VOICE engine) and their presets: last, saved songs name the sounds above by index.
+ * An engine sound is its model, eight whole-numbered knobs and a level; the other values are 0. */
+typedef struct { const char *name; char fam; uint8_t model; int8_t k[8]; uint8_t level; } hfac_t;   /* level in 1/100 */
+static const hfac_t LAB_H[] = {
+#include "pl_hort_presets.h"
+};
+#define NCLASSIC ((int)(sizeof LAB_F / sizeof LAB_F[0]))
+const int LAB_NF = (int)(sizeof LAB_F / sizeof LAB_F[0] + sizeof LAB_H / sizeof LAB_H[0]);
+
+factory_t lab_f(int i)
+{
+    factory_t f;
+    const hfac_t *h;
+    int k;
+    if (i < NCLASSIC) return LAB_F[i];
+    h = &LAB_H[i - NCLASSIC];
+    f.fam = h->fam;
+    f.name = h->name;
+    for (k = 0; k < ENG_NPARAM; k++) f.p[k] = 0.0f;
+    f.p[0] = 4.0f;                       /* VOICE: engine */
+    f.p[1] = (float)h->model;
+    for (k = 0; k < 8; k++) f.p[2 + k] = (float)h->k[k];
+    f.p[17] = (float)h->level / 100.0f;
+    return f;
+}
 
 /* ------------------------------------------------------------ the sound lab's values */
-static const char *const L_WAVE[] = {"sine", "tri", "saw", "synth"};   /* synth (2.2): the voice of PL_SYNTH */
+static const char *const L_WAVE[] = {"sine", "tri", "saw", "synth", "engine"};   /* the voices of PL_SYNTH, PL_ENGINE */
 static const char *const L_SWAVE[] = {"dual", "pulse", "tone", "bits"};
 static const char *const L_MOD[] = {"sweep", "fm", "noise"};
 static const char *const L_FILT[] = {"low", "band", "high"};
@@ -91,7 +116,7 @@ static const labp_t AMT_ALT[3] = {
     {6, "AMOUNT", "depth of the mod", 0, 0, 0, 3, 0, 0.05f, 0, 2, 0},
 };
 const labp_t LABP[ENG_NPARAM] = {
-    {0, "WAVE", "sine, triangle, saw, or a synth", L_WAVE, 4, 0, 3, 0, 0, 0, 6, 0},
+    {0, "WAVE", "sine, triangle, saw, a synth or an engine", L_WAVE, 5, 0, 4, 0, 0, 0, 6, 0},
     {1, "PITCH", "body frequency in hz", 0, 0, 20, 9000, ST12, 0, 0, 0, 0},
     {2, "ATTACK", "fade in of the body", 0, 0, 0.001f, 0.3f, 1.25f, 0, 1, 1, 0},
     {3, "DECAY", "length of the body", 0, 0, 0.01f, 4, 1.12f, 0, 0, 1, 0},
@@ -110,15 +135,16 @@ const labp_t LABP[ENG_NPARAM] = {
     {16, "EQ DB", "eq boost or cut", 0, 0, -12, 12, 0, 1, 0, 4, 0},
     {17, "LEVEL", "volume of the sound", 0, 0, 0, 1.5f, 0, 0.05f, 0, 2, 0},
 };
-/* the edit grid: five columns along the signal path (indexes into LABP, 255 = empty) */
-const uint8_t LAB_COLS[5][4] = {
-    {0, 1, 2, 3}, {4, 6, 5, 255}, {13, 7, 8, 9}, {10, 11, 12, 255}, {15, 16, 14, 17},
+/* the edit grid: columns along the signal path (indexes into LABP, 255 = empty). No filter and no envelope here:
+ * those are the ENV pages' */
+const uint8_t LAB_COLS[3][4] = {
+    {0, 1, 4, 6}, {5, 13, 10, 255}, {15, 16, 14, 17},
 };
-const char *const LAB_COLNAME[5] = {"OSC", "MOD", "NOISE", "ENV", "OUT"};
+const char *const LAB_COLNAME[3] = {"OSC", "MORE", "OUT"};
 
 /* a synth voice's 18 values (2.2): the same places, read as a synth (VOICE back to saw: a drum again) */
 const labp_t LABP_S[ENG_NPARAM] = {
-    {0, "VOICE", "a drum or a synth", L_WAVE, 4, 0, 3, 0, 0, 0, 6, 0},
+    {0, "VOICE", "a drum, a synth or an engine", L_WAVE, 5, 0, 4, 0, 0, 0, 6, 0},
     {1, "NOTE", "the note it plays", 0, 0, 16, 4200, ST12, 0, 0, 7, 0},
     {2, "ATTACK", "fade in", 0, 0, 0.001f, 2, 1.25f, 0, 1, 1, 0},
     {3, "DECAY", "length of the note", 0, 0, 0.02f, 8, 1.12f, 0, 0, 1, 0},
@@ -137,10 +163,10 @@ const labp_t LABP_S[ENG_NPARAM] = {
     {16, "EQ DB", "eq boost or cut", 0, 0, -12, 12, 0, 1, 0, 4, 0},
     {17, "LEVEL", "volume of the sound", 0, 0, 0, 1.5f, 0, 0.05f, 0, 2, 0},
 };
-const uint8_t LAB_COLS_S[5][4] = {
-    {0, 1, 4, 5}, {6, 13, 11, 255}, {7, 8, 9, 10}, {2, 3, 12, 255}, {15, 16, 14, 17},
+const uint8_t LAB_COLS_S[3][4] = {
+    {0, 1, 4, 5}, {6, 13, 11, 255}, {15, 16, 14, 17},   /* (filter and envelope: their own pages) */
 };
-const char *const LAB_COLNAME_S[5] = {"OSC", "MORE", "FILTER", "ENV", "OUT"};
+const char *const LAB_COLNAME_S[3] = {"OSC", "MORE", "OUT"};
 
 /* ------------------------------------------------------------ punch-in effects */
 static const float L_REP[] = {1, 2, 3, 4, 6, 8};

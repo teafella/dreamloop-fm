@@ -1,0 +1,23 @@
+# the drum keys light on their drum's hits: notes on kick (four), snare (two), hat (eight), perc none
+wait 4600
+tap S1
+tap w1
+tap w5
+tap w9
+tap w13
+tap S2
+tap w5
+tap w13
+tap S3
+tap w1
+tap w3
+tap w5
+tap w7
+tap w9
+tap w11
+tap w13
+tap w15
+tap S1
+tap PLAY
+wait 500
+drumleds

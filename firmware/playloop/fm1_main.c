@@ -371,6 +371,9 @@ static uint32_t touch_at;
 static int snap_len PL_POOL;
 static uint8_t xfer_wait PL_POOL;                  /* a question about a song from the viewer is up: its kind */                       /* the song for a WAV: its length (fm1_mirror.h) */
 static int32_t touch_up;                       /* their way up since the last frame, in pixels */
+static mir_panel_t panel PL_POOL;              /* the computer's buttons and keys (fm1_mirror.h), and when */
+static uint32_t panel_at PL_POOL;
+static int16_t panel_enc[NENC] PL_POOL;        /* its knob clicks not yet taken */
 static void mir_rx(uint32_t m)               /* a viewer's request (else the frame stays for ota_service) */
 {
     const uint8_t *p;
@@ -403,7 +406,6 @@ static void mir_rx(uint32_t m)               /* a viewer's request (else the fra
                 if (len < 0) len = 0;
                 for (j = 0; j < len; j++) sum += b[j];
                 for (j = 0; j < NTRK; j++) if (CH[j].mute) mu |= 1 << j;
-                if (Q.solo >= 0 && Q.solo < NTRK) mu |= (Q.solo + 1) << 4;
                 (void)mir_put(mir_msg, mir_song_head(mir_msg, (uint32_t)len, sum & 0x1FFFFFu, (uint32_t)Q.cur_slot, (uint32_t)mu));
             } else if (k == MIR_LIB_READ || k == MIR_USER_READ) {   /* a library slot, the user sounds: to read */
                 int len = k == MIR_LIB_READ ? store_slot_raw((int)ki) : store_user_raw(), j;
@@ -463,6 +465,15 @@ static void mir_rx(uint32_t m)               /* a viewer's request (else the fra
         ota_frame_done();
         return;
     }
+    if (r == MIR_PANEL) {
+        static const uint8_t taken[6] = {0xF0u, 0x7Du, 'F', 'B', 0xF7u, 0u};
+        panel = mir_panel_read(p);
+        panel_at = m;
+        if (panel.knob < NENC) panel_enc[panel.knob] = (int16_t)(panel_enc[panel.knob] + panel.clicks);
+        ota_frame_done();
+        (void)mir_put(taken, 5u);
+        return;
+    }
     ota_frame_done();
     if (r == MIR_FAST || r == MIR_FAST_ALL) {
         if (!mir_on || !mir_fast) r = MIR_FAST_ALL;
@@ -482,8 +493,15 @@ static void mir_rx(uint32_t m)               /* a viewer's request (else the fra
             for (i = 0; i < GH; i++) { mir_c0[i] = 0u; mir_c1[i] = GSTRIDE - 1u; }
         mir_on = 1;
         mir_seen = m;
-    } else if (r == MIR_INFO) {
-        (void)mir_put(mir_msg, mir_encode_info(mir_msg, plat_version(), sizeof mir_msg));
+    } else if (r == MIR_INFO) {              /* the name, then the load since the last asking and the cores */
+        char info[96];
+        eng_meter_t em;
+        uint32_t jobs;
+        int two = eng_core2(&jobs);
+        eng_meter(&em);
+        g_fmt(info, sizeof info, "%s | DSP %d MAX %d | CORE2 %d JOBS %d", plat_version(),
+              (int)(em.load_avg * 100.0f + 0.5f), (int)(em.load_peak * 100.0f + 0.5f), two, (int)(jobs & 0x7FFFFFFF));
+        (void)mir_put(mir_msg, mir_encode_info(mir_msg, info, sizeof mir_msg));
     }
 }
 
@@ -639,7 +657,14 @@ static void input_read(uint32_t ms)
         if (touch_up) ui_touch_bend(touch_up);
     }
     touch_up = 0;
-    for (i = 0; i < NENC; i++) inp.enc[i] = (int16_t)fm1_enc_take(PANEL_ENC[i]);
+    if (ms - panel_at < MIR_PANEL_HOLD_MS) {
+        inp.buttons |= panel.buttons & ((1u << NBTN) - 1u);
+        inp.keys |= panel.keys & ((1u << NKEYS) - 1u);
+    }
+    for (i = 0; i < NENC; i++) {
+        inp.enc[i] = (int16_t)(fm1_enc_take(PANEL_ENC[i]) + panel_enc[i]);
+        panel_enc[i] = 0;
+    }
     if (ms - pot_at >= 40u) {                /* the MASTER pot: polled, smoothed */
         int32_t a = fm1_adc_read(FM1_ADC_MASTER);
         pot_at = ms;
@@ -963,6 +988,7 @@ void plat_uboot(void)
     usb_detach();
     fm1_delay_ms(30);
     bootguard.pending = 0;
+    fm1_cpu1_stop();
     fm1_enter_uboot();
 }
 
@@ -986,10 +1012,16 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
     lcd_full = 1;
     lcd_flush();
     fm1_delay_ms(3000);
+    fm1_cpu1_stop();
     fm1_reboot();
 }
 
 /* ------------------------------------------------------------ main */
+#if PL_CORE2
+static int core2_run(void (*fn)(uint32_t), uint32_t arg) { return fm1_cpu1_run(fn, arg); }
+static int core2_wait(void) { return fm1_cpu1_wait(); }
+#define PL_BUILD_ID ((uint32_t)(__TIME__[7] + 256 * __TIME__[6] + 65536 * __TIME__[4] + 16777216 * __TIME__[3]))
+#endif
 static void pl_fm1_main(void)
 {
     uint32_t last_frame = 0;
@@ -1027,6 +1059,12 @@ static void pl_fm1_main(void)
 #endif
     pl_app_init(FS_HZ, 0);
     audio_silence();
+#if PL_CORE2
+    /* the second core, before the audio and the timers run (the start that works). A unit that cannot run it:
+     * one core (fm1_cpu1.h, FM1_CPU1_FALLBACK) */
+    fm1_cpu1_bar_build(PL_BUILD_ID);
+    if (fm1_cpu1_start() == 0) eng_set_worker(core2_run, core2_wait);
+#endif
     fm1_audio_init(abuf, HALF_WORDS, isr_alnk0, 3);
     PL_DIAG_MARK(10);
     usb_start();

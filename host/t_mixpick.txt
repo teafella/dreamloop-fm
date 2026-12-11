@@ -1,0 +1,68 @@
+wait 4600
+tap GLO
+sel
+echo --- tap B: stays
+tap K
+wait 200
+sel
+turn K2 5
+turn ALGO -10
+tmix
+wait 2500
+shot mp_b
+echo --- tap B again: master
+tap K
+wait 200
+sel
+turn K2 5
+tmix
+wait 2500
+shot mp_master
+echo --- D, then one drum, then again: master
+tap P
+wait 200
+sel
+tap S3
+wait 200
+sel
+turn K4 10
+wait 2500
+shot mp_drum
+tap S3
+wait 200
+sel
+turn K1 -1
+tap P
+wait 200
+sel
+tmix
+echo --- hold and turn: only while held
+down H
+turn K3 5
+up H
+wait 200
+sel
+tmix
+echo --- LFO page: MUTE follows the pick
+tap LFO
+wait 200
+tap S
+wait 200
+sel
+tap MUTE
+stat
+tap MUTE
+tap S3
+wait 200
+sel
+tap MUTE
+stat
+tap MUTE
+echo --- LFO 2 too
+tap LFO
+wait 200
+tap H
+wait 200
+sel
+tap MUTE
+stat

@@ -1,0 +1,81 @@
+# parameter locks: a step held and a control turned
+wait 4600
+setsnd 0 0 rubber
+echo --- HOME: knob 1 the length, ALGORITHM the step's level
+down w5
+turn K1 3
+turn ALGO -3
+up w5
+wait 200
+stepv 0
+tmix
+echo --- PITCH: the note walks the key
+tap SCL
+wait 100
+down w9
+turn K1 1
+stepv 0
+turn K1 1
+stepv 0
+turn K1 1
+stepv 0
+wait 500
+shot pl_pitch
+up w9
+echo --- FILTER: a lock on the cutoff and on the type, a switch
+tap ENV
+wait 200
+down w5
+turn K1 -20
+locks
+wait 600
+shot pl_edit
+turn K3 1
+locks
+wait 100
+up w5
+shot pl_after
+echo --- MIX: pan, drive, delay, reverb of one step
+tap GLO
+wait 100
+down w13
+turn K1 -2
+turn K2 5
+turn K3 10
+turn K4 -10
+wait 600
+shot pl_mix
+up w13
+locks
+stepv 0
+echo --- a sound lock: PRESETS on a held step
+tap HOME
+wait 100
+down w9
+turn PRESETS 1
+wait 600
+shot pl_sound
+up w9
+locks
+echo --- survives save and load
+songtrip
+locks
+echo --- the note off: its locks go, undo brings them back
+tap w5
+wait 800
+locks
+tap UNDO
+wait 200
+locks
+echo --- hold + C clears
+down w13
+tap CLEAR
+up w13
+locks
+stepv 0
+echo --- playing, only the locked steps differ
+hitlog 8
+tap PLAY
+wait 2500
+tap PLAY
+shot pl_steps

@@ -1,0 +1,41 @@
+# ENV: the Filter page, again the ADSR page; held: another preset; a step held: its own values, kept in the song
+wait 4600
+setsnd 0 0 rubber
+tap w5
+wait 100
+tap ENV
+echo --- FILTER: cutoff down, a resonance, type to band
+turn K1 -12
+turn K2 10
+turn K3 1
+envv
+tap ENV
+echo --- ADSR: attack, decay, sustain, release
+turn K1 5
+turn K2 -5
+turn K3 20
+turn K4 5
+envv
+echo --- survives save and load
+songtrip
+envv
+echo --- a step held: locks on sustain and release, then on the filter's cutoff
+down w5
+turn K3 10
+turn K4 -5
+up w5
+tap ENV
+tap ENV
+tap ENV
+down w5
+turn K1 -8
+up w5
+locks
+envv
+echo --- a classic drum: off until the cutoff is turned
+tap S
+tap K
+setsnd 0 0 kick
+envv
+turn K1 -20
+envv

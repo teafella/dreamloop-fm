@@ -26,6 +26,7 @@ SECTIONS
     .ram_text : { _rt_start = .; KEEP(*(.ram_text*)) . = ALIGN(4);
                   _c1_start = .; KEEP(*(.c1_text*)) . = ALIGN(4); _c1_end = .; _rt_end = .; } > RAMTEXT AT > XIP
     _rt_load = LOADADDR(.ram_text);
+    .ram_buf (NOLOAD) : { . = ALIGN(8); _rb_start = .; *(.ram_buf*) . = ALIGN(4); _rb_end = .; } > RAMTEXT
     .data : { . = ALIGN(4); _data_start = .; *(.data*) *(.sdata*) . = ALIGN(4); _data_end = .; } > RAM AT > XIP
     _data_load = LOADADDR(.data);
     .bss (NOLOAD) : { _bss_start = .; *(.bss*) *(.sbss*) *(COMMON) . = ALIGN(4); _bss_end = .; } > RAM

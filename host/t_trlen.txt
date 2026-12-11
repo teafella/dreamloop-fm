@@ -1,0 +1,42 @@
+# the Tracks page: seven rows; a track or drum key picks one, KNOB 1 its length, KNOB 2 its speed
+wait 4600
+tap HOME
+wait 2500
+tap K
+wait 200
+turn K1 -4
+wait 200
+tap S
+wait 200
+turn K1 -6
+wait 200
+tap H
+wait 200
+turn K1 -2
+wait 200
+tap S1
+wait 200
+turn K1 -1
+wait 200
+tap S2
+wait 200
+turn K1 -3
+wait 200
+tap S3
+wait 200
+turn K1 -8
+wait 200
+tap S4
+wait 200
+turn K1 -5
+wait 200
+turn K2 1
+wait 200
+turn K3 -4
+wait 200
+turn K4 -4
+wait 200
+shot tl_turned
+wait 2500
+shot tl_page
+syn

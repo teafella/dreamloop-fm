@@ -34,6 +34,9 @@
 #include "fm1_sys.h"
 #include "fm1_irq.h"
 #include "fm1_guard.h"
+#if PL_CORE2
+#include "fm1_cpu1.h"                        /* the second core: part of the audio */
+#endif
 #include "fm1_input.h"
 #include "fm1_jack.h"
 #include "fm1_timer.h"

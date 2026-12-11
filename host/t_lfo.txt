@@ -2,7 +2,6 @@
 # that sweeps the mix and one that switches; the header mark; the page map; saved with the song
 wait 4600
 tap LFO
-tap LFO
 stat
 shot lfo_off
 echo --- all tracks: PAN, square 1/4, +100: right for two steps, then left

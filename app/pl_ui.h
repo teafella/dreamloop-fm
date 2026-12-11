@@ -5,18 +5,27 @@
 #include "pl_app.h"
 
 /* pages, in the order OCT- / OCT+ walk them */
-enum { PG_STEP, PG_TRACK, PG_PITCH, PG_GROOVE, PG_SOUND, PG_SYNTH, PG_RANDOM, PG_FX, PG_MIX, PG_PATTERN, PG_SONG,
-       PG_LIB, PG_SETUP, PG_LFO, NPAGES };   /* (PG_TRACK: the TRACKS overview, HOME again from STEP) */
+enum { PG_STEP, PG_TRACK, PG_PITCH, PG_FILTER, PG_ADSR, PG_FILTER2, PG_ENV2, PG_SYNTH, PG_RANDOM, PG_FX, PG_DELAY, PG_VERB, PG_MIX, PG_PATTERN, PG_SONG,
+       PG_LIB, PG_SETUP, PG_LFO, PG_LFO2, NPAGES };   /* (PG_TRACK: the TRACKS overview, HOME again from STEP) */
+#define IS_FX_PAGE(p) ((p) >= PG_FX && (p) <= PG_VERB)   /* FX, again: DELAY, REVERB */
+#define IS_ENV_PAGE(p) ((p) >= PG_FILTER && (p) <= PG_ENV2)
 
 /* the black keys, left to right: tracks K S H P, sounds 1..4, MUTE, CLEAR, UNDO */
 enum { BK_K, BK_S, BK_H, BK_P, BK_S1, BK_S2, BK_S3, BK_S4, BK_MUTE, BK_CLEAR, BK_UNDO, NBK };
 extern const uint8_t WHITE_KEY[16];      /* note key index of white key n */
 extern const uint8_t BLACK_KEY[NBK];     /* note key index of black key n */
 int tracks_held(void);
+int parts_held(void);                    /* a number key held (a part of D), -1 */
+extern const char *const NOTE_NAMES[12];
+void ui_step_note(int s, int pit, char *buf, int cap);   /* a step's (s -1: the next note's) pitch as shown */
+void ui_shown_sound(sound_t *v, int *len);   /* FILTER, ADSR: the sound (a held step's locks on it), its length */
+int ui_on_lfo(void);                     /* LFO 1 or 2 */
+int ui_lock_slot(int k, char *label, char *value, float *frac, int *bipolar, int *locked);   /* a held step's knob k (0: no such view) */
+int ui_mix_sel(void);                    /* MIX: 0 the sum, 1..4 B S M D, 5..8 the drum */
 int ui_lfo_sel(void);                    /* LFO: the one the knobs set, 0 all tracks, 1..4 K S H P */
 int ui_lfo_pick(void);                   /* LFO: the one picked with K S H P (0: none, all tracks) */                   /* TRACKS: the track whose pad is held, -1 none */
 
-enum { OV_NONE, OV_TEMPO, OV_MORPH, OV_PRESET, OV_ASK };
+enum { OV_NONE, OV_TEMPO, OV_LEVEL, OV_PRESET, OV_ASK, OV_DELAY, OV_VERB };
 
 typedef struct {
     int page;
@@ -25,7 +34,7 @@ typedef struct {
     uint16_t held_steps;                 /* white keys held on a step page */
     uint32_t steps_t;                    /* since when (the first of them) */
     uint16_t step_had[1];
-    int sel_slot;                        /* SONG: the selected position 0..15 */
+    int sel_slot;                        /* SONG: the selected row, 0 .. S.list.n - 1 */
     int lib_sel;                         /* LIB: the selected slot 0..15 */
     int fx_row;                          /* FX page: the row the knobs bend */
     int help;                            /* 0 = closed, else page 1.. */
@@ -141,7 +150,6 @@ void ui_grid_pattern(int w);             /* a pattern: queued to the bar line wh
 void ui_grid_mute(int ch);
 void ui_grid_len(int ch, int len);       /* a track's length, 1..16 (its pad held + a step) */
 void ui_grid_fx(int k, int on);          /* a punch-in, held on any page */
-void ui_grid_morph(int on, float level); /* morph held at level; off: back to where it was */
 void ui_grid_amount(int on, float level);/* the held punch-in's amount at level; off: back to where it was */
 void ui_grid_play(void);
 void ui_grid_pad(int ch, int vel);       /* a track's sound, as its black key (REC armed: recorded); vel 1..8, 0: the track's own */
@@ -164,6 +172,7 @@ void ui_grid_patdice(void);              /* the whole pattern and the kit rolled
 void ui_grid_kitdice(void);              /* the whole kit rolled wide, as ENV held on SOUND */
 void ui_grid_rec(void);                  /* REC on / off, as the FM-1's REC */
 const uint8_t *ui_fx_pixels(void);       /* a punch-in's scene now, 24 x 24 (1 lit), or 0 (pl_draw.c) */
-float ui_fx_clock(int fx);               /* its animation clock (pl_draw.c; NFX: the morph layer) */
+tmix_t *ui_algo_mix(void);               /* the mix ALGORITHM turns: the picked track, or drum */
+float ui_fx_clock(int fx);               /* its animation clock (pl_draw.c; one per effect) */
 
 #endif

@@ -1,0 +1,45 @@
+# every pattern its own mix, swing and slide: a new one takes the mix in use; changes stay with it; copy; save
+wait 4600
+tap S
+down OCT-
+turn ALGO 10
+up OCT-
+turn ALGO -10
+tap HOME
+turn K3 5
+turn K4 6
+tmix
+slides
+tap SEQ
+wait 100
+tap w2
+wait 100
+echo --- P2 starts as P1
+tmix
+slides
+down OCT+
+turn ALGO -20
+up OCT+
+turn ALGO -5
+echo --- P2 changed
+tmix
+tap w1
+wait 100
+echo --- P1 as before
+tmix
+songtrip
+echo --- after save and load
+tmix
+slides
+tap w2
+wait 100
+tmix
+echo --- copy P2 to P3
+down w2
+wait 100
+tap w3
+up w2
+wait 100
+tap w3
+wait 100
+tmix

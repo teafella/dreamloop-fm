@@ -8,8 +8,10 @@
 /* large zero-initialised buffers: the FM-1 links them into its POOL region (firmware/app.ld) */
 #ifdef PL_FM1
 #define PL_POOL __attribute__((section(".pool"), aligned(4)))
+#define PL_RAMBUF __attribute__((section(".ram_buf"), aligned(8)))   /* in the RAM code area; NOT zeroed at start */
 #else
 #define PL_POOL __attribute__((aligned(4)))
+#define PL_RAMBUF __attribute__((aligned(8)))
 #endif
 
 /* no C library on the device: the few routines the app needs */

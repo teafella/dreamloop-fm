@@ -1,0 +1,17 @@
+# ARP with D picked (the D key) rolls all four drums at once; a drum key held, only that drum
+wait 4600
+tap P
+tap ARP
+wait 600
+turn K2 3
+tap ARP
+wait 1800
+shot dd_all
+syn
+echo --- one drum
+down S2
+tap ARP
+wait 400
+shot dd_one
+up S2
+syn

@@ -1,4 +1,4 @@
-# style rolls with synth lines (2.2): every style rolls a synth line and still rolls plain kits
+# the dice by role: every style rolls synth lines on B S M and drums on D's parts
 wait 4600
 tap ARP
 wait 100

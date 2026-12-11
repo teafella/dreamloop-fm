@@ -1,25 +1,29 @@
-# LFOs on a synth's own values (2.2): with a synth on P its LFO reaches MACHINE .. DRIVE (24..31);
-# after a drum style (no synth on P) the targets stop at MORPH (23)
+# LFOs on a sound's own values: with a synth on B its LFO reaches CUTOFF (38), then RESO (29), right after the
+# notes' targets; D with classic drums offers CUTOFF too and no synth-only ones
 wait 4600
 tap ARP
 wait 100
 turn K1 16
 rollsyn 1
-tap LFO
+setsnd 0 0 rubber
 tap LFO
 wait 100
-tap P
+tap K
 wait 100
-turn K1 30
+turn K1 7
 lfo
 shot lfo1
-turn K1 -3
+turn K1 1
 lfo
 tap ARP
 wait 100
 turn K1 -16
 rollsyn 0
-tap LFO
+# (classic drums back on D: the roll may bring engines, which have targets of their own)
+setsnd 3 0 kick
+setsnd 3 1 snare
+setsnd 3 2 hat
+setsnd 3 3 cowbell
 tap LFO
 wait 100
 tap P

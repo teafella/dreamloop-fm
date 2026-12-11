@@ -1,5 +1,5 @@
 /* A listening demo of the synth voices (2.2): each T preset plays two bars over a kick and a hat, then the next.
- * Build: cc -O2 -std=gnu99 -I../app synth_demo.c ../app/pl_engine.c ../app/pl_data.c -lm -o /tmp/synth_demo
+ * Build: cc -O2 -std=gnu99 -I../app synth_demo.c ../app/pl_engine.c ../app/pl_hort.c ../app/pl_data.c -lm -o /tmp/synth_demo
  * Run:   /tmp/synth_demo out.wav   (16-bit stereo, 44.1 kHz) */
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,16 +44,17 @@ int main(int argc, char **argv)
     eng_set_track(0, 0.8f, 0, 0, 0);
     eng_set_track(2, 0.5f, 0.2f, 0, 0.1f);
     eng_set_track(3, 1.0f, 0, 0, 0.35f);
-    memcpy(kit[0][0][0], LAB_F[0].p, sizeof kit[0][0][0]);          /* kick */
-    memcpy(kit[0][2][0], LAB_F[24].p, sizeof kit[0][2][0]);         /* hat */
+    memcpy(kit[0][0][0], lab_f(0).p, sizeof kit[0][0][0]);          /* kick */
+    memcpy(kit[0][2][0], lab_f(24).p, sizeof kit[0][2][0]);         /* hat */
     for (t = 0; t < LAB_NF; t++) {
-        const float *p = LAB_F[t].p;
+        const factory_t fy = lab_f(t);
+        const float *p = fy.p;
         const int *seq;
         int s;
-        if (LAB_F[t].fam != 'T') continue;
+        if (lab_f(t).fam != 'T' || lab_engine(lab_f(t).p)) continue;
         memcpy(kit[0][3][0], p, sizeof kit[0][3][0]);
         seq = p[1] < 100.0f ? BASS : (p[2] > 0.3f ? SLOW : LEAD);
-        fprintf(stderr, "T%02d %s\n", ++nt, LAB_F[t].name);
+        fprintf(stderr, "T%02d %s\n", ++nt, lab_f(t).name);
         for (s = 0; s < 32; s++) {
             uint32_t now = eng_now() + 16;
             int o;

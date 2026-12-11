@@ -1,0 +1,187 @@
+# sub-sequence patterns (KNOB 4 with a step held): *--* on D-K, -*- on D-S, **-* on D-H, each over 12 passes;
+# the knob through all of its 21 entries; a save and load keeps them
+wait 4600
+tap S1
+tap w1
+down w1
+wait 100
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+wait 300
+shot ss_S1
+up w1
+wait 100
+tap S2
+tap w5
+down w5
+wait 100
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+wait 300
+shot ss_S2
+up w5
+wait 100
+tap S3
+tap w9
+down w9
+wait 100
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+turn K4 1
+wait 40
+wait 300
+shot ss_S3
+up w9
+wait 100
+wait 1500
+shot ss_page
+songtrip
+echo --- twelve passes
+hitlog 2000
+tap PLAY
+wait 23500
+tap PLAY
+hitlog 0
+echo --- the whole knob
+tap S4
+tap w2
+down w2
+wait 100
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+turn K4 1
+wait 40
+stepv 6
+wait 200
+shot ss_last
+up w2
+subtrip

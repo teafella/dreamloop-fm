@@ -1,0 +1,39 @@
+# picking drums: the D key picks all four (D lit, all four drum keys lit), a drum key one (only its key lit);
+# TRACKS edits what is picked; ARP rolls only what is picked
+wait 4600
+syn
+echo --- D key
+tap P
+sel
+echo --- hat key
+tap S3
+sel
+echo --- roll the hat alone
+tap ARP
+wait 200
+tap ARP
+wait 600
+syn
+echo --- roll all drums
+tap P
+tap ARP
+wait 600
+syn
+echo --- kick alone again
+tap S1
+tap ARP
+wait 600
+syn
+echo --- tracks: all four drums two shorter, then the snare alone three
+tap HOME
+tap HOME
+tap P
+turn K1 -2
+wait 200
+shot ds_all
+sel
+tap S2
+turn K1 -3
+wait 200
+shot ds_one
+syn

@@ -1,10 +1,9 @@
+# Song mode is saved: stopped, only SONG opened (nothing else edited), power off, on again: still song mode
 wait 4600
 tap SEQ
-tap SEQ
-tap w1
 wait 6000
-echo --- the song saved with song mode off; now only switch it on
-tap w1
+echo --- saved in pattern mode; now only open SONG
+tap SEQ
 songmode
 wait 6000
 flash save out/so.bin

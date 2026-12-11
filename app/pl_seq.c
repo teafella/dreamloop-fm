@@ -9,14 +9,14 @@
 static void fxq_push(uint32_t t, uint16_t bits);
 
 song_t S PL_POOL;
-chan_t CH[NTRK];
-static struct { int8_t mode, quiet; int start; } TH[NTRK] PL_POOL;
-static int8_t G_ap[NTRK] PL_POOL, G_quiet[NTRK] PL_POOL;   /* the punch-in's anchor, worked out for all tracks at once */   /* each track's roll/repeat/half: since when (1.5);
+chan_t CH[NLANE];
+static struct { int8_t mode, quiet; int start; } TH[NLANE] PL_POOL;
+static int8_t G_ap[NLANE] PL_POOL, G_quiet[NLANE] PL_POOL;   /* the punch-in's anchor, worked out for all tracks at once */   /* each track's roll/repeat/half: since when (1.5);
                                                    quiet: a punch-in's roll or repeat leaves it out (2.1.1) */
 settings_t SET;
 sound_t USER[NUSER] PL_POOL;
 /* a note that fires: what the LFOs do to it (seq_trigger reads HM while hm_on) */
-typedef struct { float vol, pit, pan, dec, tone, fx[3]; int8_t sk[2], sv[2]; } hitmod_t;   /* sk: SY_* + 1, sv -100..100 */
+typedef struct { float vol, pit, pan, dec, tone, ds, vs, fx[3]; uint8_t sk[ENG_NMOD]; int8_t sv[ENG_NMOD]; } hitmod_t;   /* sk: EM_* codes, sv -100..100 */
 static hitmod_t HM PL_POOL;
 static uint8_t hm_on PL_POOL;
 uint8_t user_used[NUSER];
@@ -24,7 +24,15 @@ seq_t Q;
 pl_rng_t RNG = {0x2545F491u};
 
 const int8_t RATCHETS[5] = {1, 2, 3, 4, 6};
-const int8_t COND[7][2] = {{1, 0}, {2, 0}, {2, 1}, {4, 0}, {4, 1}, {4, 2}, {4, 3}};
+/* in knob order. A mask is read from its low bit: *--* is 1 + 8 */
+const int8_t SUBS[NSUBS][2] = {
+    {1, 0},
+    {2, 1}, {2, 2},                                                    /* *-    -*                      */
+    {3, 1}, {3, 2}, {3, 4}, {3, 3}, {3, 5}, {3, 6},                    /* *--  -*-  --*  **-  *-*  -**  */
+    {4, 1}, {4, 2}, {4, 4}, {4, 8},                                    /* *---  -*--  --*-  ---*        */
+    {4, 3}, {4, 6}, {4, 12}, {4, 9},                                   /* **--  -**-  --**  *--*        */
+    {4, 7}, {4, 11}, {4, 13}, {4, 14},                                 /* ***-  **-*  *-**  -***        */
+};
 static const int8_t DEF_VOL[NTRK] = {7, 6, 5, 5};
 static const int8_t KIT_TO[NTRK][4] = {{2, 3, 0, 1}, {1, 0, 3, 2}, {1, 3, 0, 0}, {2, 3, 0, 1}};
 static const int8_t SKIPS[5] = {-2, -1, 1, 2, 4};
@@ -44,26 +52,122 @@ step_t step_default(int ch)
 int cond_index(const step_t *st)
 {
     int c;
-    for (c = 0; c < 7; c++)
-        if (COND[c][0] == st->met && COND[c][1] == st->mph) return c;
+    for (c = 0; c < NSUBS; c++)
+        if (SUBS[c][0] == st->met && SUBS[c][1] == st->mph) return c;
     return 0;
 }
 void cond_set(step_t *st, int c)
 {
-    c = pl_clampi(c, 0, 6);
-    st->met = COND[c][0];
-    st->mph = COND[c][1];
+    c = pl_clampi(c, 0, NSUBS - 1);
+    st->met = SUBS[c][0];
+    st->mph = SUBS[c][1];
+}
+void sub_text(const step_t *st, char *s)
+{
+    int k, n = st->met > 1 ? st->met : 0;
+    for (k = 0; k < n; k++) s[k] = (st->mph >> k) & 1 ? '*' : '-';
+    s[n] = 0;
 }
 
 void step_place(int idx)
 {
     step_t st = CH[Q.cur].last;
-    undo_touch(U_TRACK, Q.cur_slot, Q.cur);
+    undo_touch(U_TRACK, Q.cur_slot, cur_lane());
     st.on = 1;
     st.dly = 0; st.met = 1; st.mph = 0; st.prob = 100; st.rat = 1;
-    S.pat[Q.cur_slot].t[Q.cur].s[idx] = st;
-    if (!Q.playing) seq_trigger(Q.cur, &st, eng_now(), 1.0f);
+    if (Q.cur == TRK_PERC) st.snd = (int8_t)(cur_lane() - TRK_PERC);
+    S.pat[Q.cur_slot].t[cur_lane()].s[idx] = st;
+    if (!Q.playing) seq_trigger(cur_lane(), &st, eng_now(), 1.0f);
 }
+
+/* ------------------------------------------------------------ parameter locks */
+
+static plock_t *lk_find(int slot, int at, int tgt)
+{
+    plock_t *l = S.pat[slot].lk;
+    int i;
+    for (i = 0; i < NLOCK; i++)
+        if (l[i].at == at && (tgt >= LK_NUM ? l[i].tgt >= LK_NUM : l[i].tgt == tgt)) return &l[i];
+    return 0;
+}
+
+int lk_get(int slot, int lane, int step, int tgt)
+{
+    const plock_t *l = lk_find(slot, LK_AT(lane, step), tgt);
+    return l ? l->val : 0;
+}
+
+int lk_set(int slot, int lane, int step, int tgt, int val)
+{
+    const int at = LK_AT(lane, step);
+    plock_t *l = lk_find(slot, at, tgt);
+    int i;
+    if (!val && tgt < LK_SRC) { if (l) pl_memset(l, 0, sizeof *l); return 0; }
+    for (i = 0; !l && i < NLOCK; i++) if (!S.pat[slot].lk[i].at) l = &S.pat[slot].lk[i];
+    if (!l) return -1;
+    l->at = (uint8_t)at; l->tgt = (uint8_t)tgt; l->val = (int8_t)val;
+    return 0;
+}
+
+int lk_any(int slot, int lane, int step)
+{
+    int i;
+    for (i = 0; i < NLOCK; i++) if (S.pat[slot].lk[i].at == LK_AT(lane, step)) return 1;
+    return 0;
+}
+
+void lk_clear_step(int slot, int lane, int step)
+{
+    int i;
+    for (i = 0; i < NLOCK; i++)
+        if (S.pat[slot].lk[i].at == LK_AT(lane, step)) pl_memset(&S.pat[slot].lk[i], 0, sizeof(plock_t));
+}
+
+void lk_clear_lane(int slot, int lane)
+{
+    int s;
+    for (s = 0; s < STEPS; s++) lk_clear_step(slot, lane, s);
+}
+
+void lk_move(int slot, int from, int to, int step)
+{
+    int i;
+    lk_clear_step(slot, to, step);
+    for (i = 0; i < NLOCK; i++)
+        if (S.pat[slot].lk[i].at == LK_AT(from, step)) S.pat[slot].lk[i].at = LK_AT(to, step);
+}
+
+void lk_gc(int slot)
+{
+    int i;
+    for (i = 0; i < NLOCK; i++) {
+        plock_t *l = &S.pat[slot].lk[i];
+        if (l->at && !S.pat[slot].t[(l->at - 1) / 16].s[(l->at - 1) % 16].on) pl_memset(l, 0, sizeof *l);
+    }
+}
+
+int lk_sound(int slot, int lane, int step)
+{
+    const plock_t *src = lk_find(slot, LK_AT(lane, step), LK_SRC), *num = lk_find(slot, LK_AT(lane, step), LK_NUM);
+    if (!src || !num) return -1;
+    return lab_ref_find((uint8_t)src->val, (num->tgt - LK_NUM) * 256 + (uint8_t)num->val);
+}
+
+int lk_set_sound(int slot, int lane, int step, int idx)
+{
+    const int at = LK_AT(lane, step);
+    int src, num;
+    plock_t *a = lk_find(slot, at, LK_SRC), *b = lk_find(slot, at, LK_NUM);
+    if (a) pl_memset(a, 0, sizeof *a);
+    if (b) pl_memset(b, 0, sizeof *b);
+    if (idx < 0 || lab_ref(idx, &src, &num)) return 0;
+    if (lk_set(slot, lane, step, LK_SRC, (int8_t)src)) return -1;
+    if (lk_set(slot, lane, step, LK_NUM + (num >> 8 & 3), (int8_t)(num & 255))) { lk_set_sound(slot, lane, step, -1); return -1; }
+    return 0;
+}
+
+static int8_t lk_step = -1;
+void seq_lock_step(int step) { lk_step = (int8_t)step; }
 
 /* ------------------------------------------------------------ effects */
 
@@ -76,6 +180,7 @@ int fx_list_index(int k, float a)
 float fx_value_of(int k, float a)
 {
     const fxdef_t *d = &FXDEF[k];
+    if (a > fx_amt_max(k)) a = fx_amt_max(k);   /* (a song or a lane from before may hold more) */
     if (d->kind == 0) return d->list[fx_list_index(k, a)];
     if (d->kind == 2) return d->lo * pl_powf(d->hi / d->lo, a);
     return d->lo + a * (d->hi - d->lo);
@@ -126,7 +231,7 @@ void fx_text(int k, char *buf, int cap)
 int fx_bend(int k, float delta)
 {
     float before = fx_value_of(k, S.fxamt[k]);
-    S.fxamt[k] = pl_clampf(S.fxamt[k] + delta, 0.0f, 1.0f);
+    S.fxamt[k] = pl_clampf(pl_minf(S.fxamt[k], fx_amt_max(k)) + delta, 0.0f, fx_amt_max(k));
     return FXDEF[k].kind == 0 && fx_value_of(k, S.fxamt[k]) != before;
 }
 
@@ -238,28 +343,59 @@ static uint32_t ext_step_time(uint32_t prev, float plain)
     return pl_f2u(d < 1.0f ? 1.0f : d);
 }
 
+/* Plaits' CHORD, STRMCH and CHIP: HARM picks the chord, so an LFO on it takes the nearest one that stays in key.
+ * (TONE turns the same knob: on these the LFOs leave it alone) */
+static void chord_in_key(int lane, const float *p, int pit, float *tone, float own_tone)
+{
+    const int e = lab_engine(p) ? lab_model(p) - HORT_PLAITS : -1;
+    int j;
+    if (e != 6 && e != 22 && e != 23) return;
+    *tone = own_tone;
+    for (j = 0; j < ENG_NMOD; j++) {
+        int knob, to;
+        if (HM.sk[j] != EM_KNOB) continue;
+        knob = (int)p[4];
+        to = rnd_chord_snap(lane, pit, pl_clampi(knob + (int)pl_floorf((float)HM.sv[j] * (0.005f * 127.0f) + 0.5f), 0, 127));
+        HM.sv[j] = (int8_t)(to < 0 ? 0 : pl_clampi((int)pl_floorf((float)(to - knob) * (100.0f / 63.5f) + 0.5f), -100, 100));
+    }
+}
+
 void seq_trigger(int i, const step_t *st, uint32_t when, float vm)
 {
     float pit = (float)st->pit, dec = pl_powf(1.3f, (float)(st->len - 6)), amt = (float)st->bnd / 4.0f, xfm = 0.0f;
-    const shape_t *k = &SHAPE(i, st->snd & 3);
-    float tune = k->tune, dk = k->dec, tone = k->tone, m = S.morph;
-    int to = k->to;
+    const int trk = lane_trk(i), snd = lane_snd(i);   /* i: the lane */
+    const shape_t *k = &SHAPE(trk, snd);
+    float tune = k->tune, dk = k->dec, tone = k->tone, m = 0.0f;   /* morph: the punch-in and LFOs only */
+    int to = trk == TRK_PERC ? k->to : snd;      /* (one sound: nothing to morph to) */
+    const pattern_t *pat = &S.pat[Q.cur_slot];
+    /* the step's locks: the scheduler says which step (an EVOLVE take is a copy), else the pointer does */
+    const int step = lk_step >= 0 ? lk_step : st >= pat->t[i].s && st < pat->t[i].s + STEPS ? (int)(st - pat->t[i].s) : -1;
+    const int sref = step >= 0 ? lk_sound(Q.cur_slot, i, step) : -1;
+    float lp[ENG_NPARAM];
+    uint8_t lx[ENG_NX];
+    const float *vp = KIT(trk, snd).p;           /* the sound this note plays */
+    if (sref >= 0) { lab_list_params(sref, lp, lx); vp = lp; to = snd; }
+    if (step >= 0) tone = pl_clampf(tone + (float)lk_get(Q.cur_slot, i, step, LT_TONE) * 0.2f, -10.0f, 10.0f);
     if (Q.fx_on[FX_HALF]) { pit += fx_value(FX_HALF); dec *= 2.0f; }
     if (Q.fx_on[FX_FM]) xfm = fx_value(FX_FM) / 100.0f;
     if (Q.fx_on[FX_PITCH]) pit += pl_floorf(fx_value(FX_PITCH) + 0.5f);   /* every voice up or down */
-    if (Q.fx_on[FX_MORPH]) m = fx_value(FX_MORPH) / 100.0f;               /* held, not turned */
+    if (Q.fx_on[FX_MORPH]) m = fx_value(FX_MORPH) / 100.0f;               /* the punch-in */
     if (hm_on) {                                 /* the LFOs on this note */
-        pit += pl_floorf(HM.pit + 0.5f);
+        {   /* an LFO on the pitch: B S M and the tuned perc stay in the pattern's key */
+            const int off = (int)pl_floorf(HM.pit + 0.5f);
+            const int tonal = i < TRK_PERC || i == TRK_PERC + 3 || lab_synth(vp);
+            if (off) pit += (float)(tonal ? rnd_key_snap(i, st->pit, off) - st->pit : off);
+        }
         dec *= pl_exp2f(HM.dec);
         tone = pl_clampf(tone + HM.tone, -10.0f, 10.0f);
         if (HM.fx[0] >= 0.0f) xfm = fx_value_of(FX_FM, HM.fx[0]) / 100.0f;
         if (HM.fx[1] >= 0.0f) pit += pl_floorf(fx_value_of(FX_PITCH, HM.fx[1]) + 0.5f);
         if (HM.fx[2] >= 0.0f) m = fx_value_of(FX_MORPH, HM.fx[2]) / 100.0f;
     }
-    if (m > 0.0f && to != st->snd && lab_synth(KIT(i, st->snd & 3).p) && !lab_synth(KIT(i, to & 3).p)) {
+    if (m > 0.0f && to != snd && lab_synth(KIT(trk, snd).p) && !lab_synth(KIT(trk, to & 3).p)) {
         /* a synth towards a drum morphs to its own open take (pl_engine.c): its tune stays, no drift */
-    } else if (m > 0.0f && to != st->snd) {
-        const shape_t *b = &SHAPE(i, to & 3);
+    } else if (m > 0.0f && to != snd) {
+        const shape_t *b = &SHAPE(trk, to & 3);
         tune += (b->tune - tune) * m;
         dk += (b->dec - dk) * m;
         tone += (b->tone - tone) * m;
@@ -276,8 +412,19 @@ void seq_trigger(int i, const step_t *st, uint32_t when, float vm)
 #ifdef PL_SIM
         { extern void sim_hit(int ch, uint32_t when, float vol, float pit, float pan, float xfm, float morph); sim_hit(i, when, v, pit, pan, xfm, m); }
 #endif
-        if (hm_on) eng_synth_mod(HM.sk[0], HM.sv[0], HM.sk[1], HM.sv[1]);
-        eng_trigger(i, st->snd, when, v * pl_exp2f(0.5f * pl_log2f(v)) * vm /* (vol/8)^1.5 */,
+        {
+            int ds = 0, vs = 0;
+            if (step >= 0) { ds = lk_get(Q.cur_slot, i, step, LT_DSEND); vs = lk_get(Q.cur_slot, i, step, LT_VERB); }
+            if (hm_on) {
+                chord_in_key(i, vp, st->pit + (int)pl_floorf(HM.pit + 0.5f), &tone, k->tone);
+                eng_hit_mod(HM.sk, HM.sv);
+                ds += (int)HM.ds; vs += (int)HM.vs;
+            }
+            eng_hit_locks(step >= 0 && lk_any(Q.cur_slot, i, step) ? LK_AT(i, step) : 0, sref,
+                          pl_clampi(ds, -100, 100), pl_clampi(vs, -100, 100));
+            eng_hit_len(st->len);
+        }
+        eng_trigger(i, snd, when, v * pl_exp2f(0.5f * pl_log2f(v)) * vm /* (vol/8)^1.5 */,
                     pit + tune, dec * pl_powf(1.2f, dk), amt, pl_powf(1.3f, (float)(st->bln - 6)),
                     pan, xfm, tone / 10.0f, to, m, Q.cur_slot);
     }
@@ -294,14 +441,19 @@ void seq_audition(int ch, int snd)
     st.snd = (int8_t)snd;
     if (hit_vol) st.vol = hit_vol;
     if (hit_pit != SEQ_NO_PIT) st.pit = hit_pit;
-    seq_trigger(ch, &st, eng_now(), 1.0f);
+    if (ch != TRK_PERC) st.snd = 0;
+    seq_trigger(lane_of(ch, snd), &st, eng_now(), 1.0f);
 }
 
 /* the engine reads the sounds straight from S.kit when a note fires (eng_set_kit_source): an edit is heard
  * on the next hit. These stay as the places where a sound changes. */
 void kit_send(int ch, int snd) { (void)ch; (void)snd; }
 void kit_send_slot(int n) { (void)n; }
-void kit_send_all(void) { eng_set_kit_source(S.kit, (int)sizeof(sound_t), (int)((const char *)S.kit[0][0][0].p - (const char *)&S.kit[0][0][0])); }
+void kit_send_all(void)
+{
+    eng_set_kit_source(S.kit, (int)sizeof(sound_t), (int)((const char *)S.kit[0][0][0].p - (const char *)&S.kit[0][0][0]));
+    eng_set_lock_source(S.pat[0].lk, (int)sizeof(pattern_t), NLOCK, LT_SYN, LT_DSEND, LT_VCUT, lab_list_params);
+}
 
 /* pattern n comes up (played, shown or selected): one without a kit of its own takes a copy of the kit
  * in use, the way PlayLoop 1.1 carries the kit to an empty pattern */
@@ -311,20 +463,15 @@ void seq_enter_slot(int n, int before)
     if (before < 0 || before >= SLOTS || before == n) before = 0;
     pl_memcpy(S.kit[n], S.kit[before], sizeof S.kit[n]);
     pl_memcpy(S.shape[n], S.shape[before], sizeof S.shape[n]);
+    S.mx[n] = S.mx[before];
     S.kown[n] = 1;
     kit_send_slot(n);
 }
 
-int ch_silent(int ch)
-{
-    if (Q.solo >= 0) return Q.solo != ch;
-    return CH[ch].mute;
-}
-
 uint32_t seq_swing_of(uint32_t tick)
 {
-    if (!(tick & 1u) || S.swing <= 50) return 0;
-    return pl_f2u((float)(S.swing - 50) / 50.0f * seq_step_samples());
+    if (!(tick & 1u) || MX.swing <= 50) return 0;
+    return pl_f2u((float)(MX.swing - 50) / 50.0f * seq_step_samples());
 }
 
 sound_t lab_factory(int n)
@@ -332,8 +479,14 @@ sound_t lab_factory(int n)
     sound_t v;
     int k;
     n = pl_clampi(n, 0, LAB_NF - 1);
-    pl_strncpy(v.name, LAB_F[n].name, NAME_N);
-    for (k = 0; k < ENG_NPARAM; k++) v.p[k] = LAB_F[n].p[k];
+    {
+        const factory_t f = lab_f(n);
+        for (k = 0; k < NAME_N; k++) v.name[k] = 0;     /* (all of it: sounds are compared and hashed whole) */
+        pl_strncpy(v.name, f.name, NAME_N);
+        for (k = 0; k < ENG_NPARAM; k++) v.p[k] = f.p[k];
+        for (k = 0; k < ENG_NX; k++) v.x[k] = 0;
+    }
+    snd_convert(&v);
     return v;
 }
 
@@ -342,16 +495,18 @@ int lab_first(int fam)
 {
     int n;
     for (n = 0; n < LAB_NF; n++)
-        if (lab_family(LAB_F[n].fam) == fam) return n;
+        if (lab_family(lab_f(n).fam) == fam) return n;
     return 0;
 }
+
+int lab_home(int ch, int snd) { return ch == TRK_PERC ? lab_first(snd & 3) : lab_first(ch) + snd; }
 
 void kit_default(void)                   /* the factory kit in every pattern; only the first owns it */
 {
     int i, s, n;
     for (i = 0; i < NTRK; i++)
         for (s = 0; s < 4; s++) {
-            S.kit[0][i][s] = lab_factory(lab_first(i) + s);
+            S.kit[0][i][s] = lab_factory(lab_home(i, s));
             S.shape[0][i][s].tune = 0; S.shape[0][i][s].dec = 0; S.shape[0][i][s].tone = 0;
             S.shape[0][i][s].to = KIT_TO[i][s];
         }
@@ -363,22 +518,47 @@ void kit_default(void)                   /* the factory kit in every pattern; on
     S.kown[0] = 1;
 }
 
+static int8_t mix_slot = -1;             /* whose mix the engine has */
+
 void mix_send(void)
 {
+    mix_slot = (int8_t)Q.cur_slot;
     float v = (float)S.mix.vol / 80.0f;
     int c;
     eng_set_mix(v > 0.0f ? pl_powf(v, 1.6f) : 0.0f, S.mix.comp / 100.0f, S.mix.drive / 100.0f, S.mix.verb / 100.0f);
-    for (c = 0; c < NTRK; c++) {
-        const tmix_t *t = &S.tmix[c];
-        float g = (float)t->lev / 100.0f;
-        eng_set_track(c, g > 0.0f ? pl_powf(g, 1.6f) : 0.0f, (float)t->pan / 8.0f, t->drive / 100.0f, t->verb / 100.0f);
+    {   /* tone 50: the filters as they were */
+        const float d = (float)((int)S.space.dtone - 50);
+        eng_set_space((float)S.space.dfb / 100.0f, 0.4f + d * (d < 0.0f ? 0.007f : 0.0116f),
+                      S.space.vdec ? verb_rt(S.space.vdec) : 0.0f, 0.55f + (float)((int)S.space.vtone - 50) * 0.008f);
     }
+    for (c = 0; c < NTRK; c++) {
+        const tmix_t *t = &MX.tmix[c];
+        float g = (float)t->lev / 100.0f;
+        if (c != TRK_PERC)
+            eng_set_track(c, g > 0.0f ? pl_powf(g, 1.6f) : 0.0f, (float)t->pan / 8.0f, t->drive / 100.0f, t->verb / 100.0f);
+        if (c != TRK_PERC) eng_set_delay_send(c, t->dly / 100.0f);
+    }
+    for (c = 0; c < 4; c++) {                /* P1..P4: their own on top of P's */
+        const tmix_t *a = &MX.tmix[TRK_PERC], *b = &MX.pmix[c];
+        float g = (float)a->lev * (float)b->lev / 10000.0f;
+        eng_set_track(TRK_PERC + c, g > 0.0f ? pl_powf(g, 1.6f) : 0.0f,
+                      (float)pl_clampi(a->pan + b->pan, -8, 8) / 8.0f,
+                      (float)pl_clampi(a->drive + b->drive, 0, 100) / 100.0f,
+                      (float)a->verb * (float)b->verb / 10000.0f);
+        eng_set_delay_send(TRK_PERC + c, (float)pl_clampi(a->dly + b->dly, 0, 100) / 100.0f);
+    }
+    for (c = 0; c < NLANE; c++) eng_set_slide(c, (float)MX.slide[c] / 100.0f);
 }
 
 void tmix_default(void)
 {
-    int c;
-    for (c = 0; c < NTRK; c++) { S.tmix[c].lev = 100; S.tmix[c].pan = 0; S.tmix[c].drive = 0; S.tmix[c].verb = 100; }
+    int n, c;
+    pl_memset(S.mx, 0, sizeof S.mx);                  /* centre, no drive, no delay, no slide */
+    for (n = 0; n < SLOTS; n++) {
+        for (c = 0; c < NTRK; c++) { S.mx[n].tmix[c].lev = 100; S.mx[n].tmix[c].verb = 100; }
+        for (c = 0; c < 4; c++) { S.mx[n].pmix[c].lev = 100; S.mx[n].pmix[c].verb = 100; }
+        S.mx[n].swing = 50;
+    }
 }
 
 /* ------------------------------------------------------------ LFOs (1.5)
@@ -393,11 +573,19 @@ const uint8_t LFO_RATE[NLRATE] = {1, 2, 4, 8, 16, 32, 64, 128};
 void lfo_default(void)
 {
     int i;
-    for (i = 0; i < NLFO; i++) { S.lfo[i].shape = LS_SINE; S.lfo[i].rate = 4; S.lfo[i].tgt = LT_OFF; S.lfo[i].dep = 50; }
+    for (i = 0; i < NLFOS; i++) { S.lfo[i].shape = LS_SINE; S.lfo[i].rate = 4; S.lfo[i].tgt = LT_OFF; S.lfo[i].dep = 50; }
 }
 static int lfo_on(int n) { return S.lfo[n].tgt != LT_OFF && S.lfo[n].dep != 0; }
-int lfo_any(void) { int n; for (n = 0; n < NLFO; n++) if (lfo_on(n)) return 1; return 0; }
-int lfo_of_track(int ch) { return lfo_on(0) || lfo_on(ch + 1); }
+int lfo_any(void) { int n; for (n = 0; n < NLFOS; n++) if (lfo_on(n)) return 1; return 0; }
+/* a drum lane has three: the one for all, D's, and its own */
+static int lfo_drum(int lane) { return lane >= TRK_PERC ? LFO_DRUM + lane - TRK_PERC : -1; }
+int lfo_of_lane(int lane)
+{
+    int b;
+    for (b = 0; b < NLFOS; b += NLFO)
+        if (lfo_on(b) || lfo_on(b + lane_trk(lane) + 1) || (lfo_drum(lane) >= 0 && lfo_on(b + lfo_drum(lane)))) return 1;
+    return 0;
+}
 
 static float lfo_rnd(uint32_t a)                 /* the same for the same a: S+H repeats as the music does */
 {
@@ -416,6 +604,7 @@ float lfo_wave(int n, float pos)
     case LS_TRI: return f < 0.25f ? f * 4.0f : f < 0.75f ? 2.0f - f * 4.0f : f * 4.0f - 4.0f;
     case LS_RAMP: return 1.0f - 2.0f * f;
     case LS_SQUARE: return f < 0.5f ? 1.0f : -1.0f;
+    case LS_STEP: return f < 0.5f ? 0.0f : 1.0f;
     case LS_SH: return lfo_rnd(k);
     case LS_DRIFT: {
         float a = lfo_rnd(k), b = lfo_rnd(k + 1u), u = f * f * (3.0f - 2.0f * f);
@@ -434,30 +623,108 @@ float seq_pos_now(void)
     return (float)Q.tick_count - (float)(int32_t)(Q.next_sample - eng_now()) / dur;
 }
 
-/* a track's own LFO aims only at what can be done on one track: the notes, and of the effects REPEAT, ROLL, SKIP
- * (its steps) and FM, PITCH, MORPH (its notes). The others work on the whole mix: the LFO for all tracks. */
+/* a track's own LFO aims only at what can be done on one track: the notes, the sound, and of the effects REPEAT,
+ * ROLL, SKIP (its steps), FM (its notes) and on D also MORPH (the others have one sound: nothing to morph to).
+ * The rest works on the whole mix: the LFO for all tracks. The PITCH punch-in is not offered: it is PITCH. */
 int lfo_tgt_ok(int n, int t)
 {
     int k = t - LT_FX;
     if (t < 0 || t >= NLTGT) return 0;
-    if (n == 0 || t < LT_FX || t >= LT_SYN) return 1;
-    return k == FX_REP || k == FX_ROLL || k == FX_SKIP || k == FX_FM || k == FX_PITCH || k == FX_MORPH;
+    if (t < LT_FX || t >= LT_SYN) return 1;
+    if (k == FX_PITCH) return 0;
+    n = LFO_OF(n);
+    if (n == 0) return 1;
+    return k == FX_REP || k == FX_ROLL || k == FX_SKIP || k == FX_FM || (k == FX_MORPH && (n == TRK_PERC + 1 || n >= LFO_DRUM));
 }
 
-static int kit_has_synth(int ch)
+/* has this sound the thing target t moves? Each thing is offered once: what a voice already has under a shared
+ * name (cutoff, drive ..) is not offered again as a knob, and TONE only where it is more than one of those */
+static int snd_has(const sound_t *v, int t)
 {
-    int s;
-    for (s = 0; s < 4; s++) if (lab_synth(KIT(ch, s).p)) return 1;
-    return 0;
+    const float *p = v->p;
+    const int syn = lab_synth(p), eng = lab_engine(p), lxr = lab_lxr(p), drum = !syn && !eng && !lxr;
+    const int m = eng ? lab_model(p) : 0, lt = lxr ? lxr_type(p) : 0;
+    int role = HR_NONE, k;
+    if (t == LT_TONE) return drum;
+    if (t == LT_SUS || t == LT_REL) return 1;
+    if (t == LT_VDEC) return 0;                  /* (the LFOs have DECAY; this one is the locks') */
+    if (t >= LT_E2ATK) return t == LT_E2DEST || v->x[X_E2DEST] != 0 || (syn && (v->x[X_E2DEP] || v->x[X_E2DEC]));
+    if (t >= LT_F2CUT) return !drum;             /* (a drum's: its noise filter, under CUTOFF) */
+    if (t >= LT_VCUT) {                          /* the common filter where it is not the sound's CUTOFF / RESO */
+        const int plain = !syn && !lxr && !(eng && m == HORT_ACID);
+        return t == LT_VTYPE || plain;
+    }
+    if (t < LT_SYN || t == LT_DSEND || t == LT_VERB) return 1;
+    if (t >= LT_ENG && t < LT_CUTOFF) {
+        k = t - LT_ENG + 2;
+        return eng && hort_knob(m, k)->label[0] != '-' && hort_knob_role(m, k) == HR_NONE;
+    }
+    if (t >= LT_LXR) {
+        k = t - LT_LXR;
+        if (!lxr || lxr_param(lt, k)->label[0] == '-') return 0;
+        if (k == LXR_P_FM1 && lxr_is_noise(lt)) return 0;                       /* NOISE */
+        return !(k == LXR_P_COARSE || k == LXR_P_DECAY || k == LXR_P_ATTACK || k == LXR_P_CUTOFF ||
+                 k == LXR_P_RESO || k == LXR_P_FTYPE || k == LXR_P_DRIVE || k == LXR_P_VOLUME || k == LXR_P_PAN);
+    }
+    switch (t) {
+    case LT_SYN + SY_NOISE: role = HR_NOISE; if (lxr) return lxr_is_noise(lt); break;
+    case LT_SYN + SY_RESO: role = HR_RESO; if (lxr) return 1; break;
+    case LT_SYN + SY_DRIVE: role = HR_DRIVE; if (lxr || (eng && !hort_has_drive(m))) return 1; break;
+    case LT_CUTOFF: role = HR_CUTOFF; if (lxr) return 1; break;
+    case LT_ATTACK: return 1;                 /* (an engine without the knob: the envelope's) */
+    case LT_FTYPE: return drum;
+    case LT_FDECAY: return drum;
+    case LT_SYN + SY_FENV: return 1;
+    case LT_EQHZ: case LT_EQDB: return 1;
+    case LT_DMOD: case LT_RATE: case LT_AMOUNT: case LT_SHAPE: case LT_NATK: return drum;
+    default: return syn;                                    /* MACHINE, COLOR, SUB, GLIDE, F.ENV */
+    }
+    if (eng)
+        for (k = 2; k < HORT_NKNOB; k++) if (hort_knob_role(m, k) == role) return 1;
+    return syn || drum;
 }
 int lfo_tgt_shown(int n, int t)
 {
-    int i;
+    int i, s;
     if (!lfo_tgt_ok(n, t)) return 0;
-    if (t < LT_SYN) return 1;
-    if (n > 0) return kit_has_synth(n - 1);
-    for (i = 0; i < NTRK; i++) if (kit_has_synth(i)) return 1;
+    if (t != LT_TONE && t < LT_SYN) return 1;
+    n = LFO_OF(n);
+    for (i = 0; i < NTRK; i++) {
+        int from = 0, to = i == TRK_PERC ? 4 : 1;
+        if (n >= LFO_DRUM) { if (i != TRK_PERC) continue; from = n - LFO_DRUM; to = from + 1; }
+        else if (n > 0 && i != n - 1) continue;
+        for (s = from; s < to; s++) if (snd_has(&KIT(i, s), t)) return 1;
+    }
     return 0;
+}
+
+/* the list the TARGET knob goes through: the notes, the sound along its signal path, the punch-ins */
+static int tgt_at(int i)
+{
+    static const uint8_t SOUND[] = {LT_CUTOFF, LT_SYN + SY_RESO, LT_SYN + SY_FENV, LT_FDECAY, LT_FTYPE, LT_ATTACK,
+                                    LT_SYN + SY_MACHINE, LT_SYN + SY_COLOR, LT_SYN + SY_SUB, LT_SYN + SY_NOISE,
+                                    LT_SYN + SY_GLIDE, LT_DMOD, LT_RATE, LT_AMOUNT, LT_SHAPE, LT_NATK};
+    static const uint8_t ENV[] = {LT_VCUT, LT_VRES, LT_VTYPE, LT_F2CUT, LT_F2RES, LT_F2TYPE, LT_F2ENV, LT_SUS, LT_REL, LT_VDEC,
+                                  LT_E2ATK, LT_E2DEC, LT_E2DEP, LT_E2DEST};
+    static const uint8_t OUT_[] = {LT_SYN + SY_DRIVE, LT_EQHZ, LT_EQDB, LT_DSEND, LT_VERB};
+    const int ns = (int)sizeof SOUND, ne = (int)sizeof ENV, no = (int)sizeof OUT_, nx = 6 + LXR_NPARAM;
+    if (i < LT_FX) return i;
+    i -= LT_FX;
+    if (i < ns) return SOUND[i];
+    i -= ns;
+    if (i < ne) return ENV[i];
+    i -= ne;
+    if (i < nx) return i < 6 ? LT_ENG + i : LT_LXR + i - 6;
+    i -= nx;
+    if (i < no) return OUT_[i];
+    return LT_FX + i - no;
+}
+int lfo_tgt_pos(int t) { int i; for (i = 0; i < NLTGT; i++) if (tgt_at(i) == t) return i; return 0; }
+int lfo_tgt_next(int n, int t, int dir)
+{
+    int i = lfo_tgt_pos(t);
+    for (i += dir; i >= 0 && i < NLTGT; i += dir) if (lfo_tgt_shown(n, tgt_at(i))) return tgt_at(i);
+    return -1;
 }
 
 static int fx_sweeps(int k) { return k == FX_FILTER || k == FX_PITCH || k == FX_CRUSH || k == FX_FUZZ || k == FX_RING || k == FX_FM || k == FX_MORPH; }
@@ -468,7 +735,8 @@ static int lfo_fx(int n, int k, float pos, float *amt)
 {
     float w = lfo_wave(n, pos), d = (float)S.lfo[n].dep / 100.0f, ad = d < 0.0f ? -d : d, u;
     if (k == FX_FILTER || k == FX_PITCH) { *amt = 0.5f + 0.5f * w * d; return 1; }   /* (the middle: none) */
-    u = ((d < 0.0f ? -w : w) + 1.0f) * 0.5f;
+    if (S.lfo[n].shape == LS_STEP) u = d < 0.0f ? 1.0f - w : w;
+    else u = ((d < 0.0f ? -w : w) + 1.0f) * 0.5f;
     if (fx_sweeps(k)) { *amt = u * ad; return *amt > 0.01f; }
     *amt = S.fxamt[k];
     return u > 1.0f - ad;
@@ -479,24 +747,27 @@ static int lfo_step_fx(int k, float pos, float *amt)
 {
     int n, on = 0;
     if (fx_sweeps(k) && k != FX_HALF) return 0;
-    n = 0;                                       /* the LFO for all tracks (a track's own: its steps, in tick) */
-    if (lfo_on(n) && S.lfo[n].tgt == LT_FX + k && lfo_fx(n, k, pos, amt)) on = 1;
+    for (n = 0; n < NLFOS; n += NLFO)            /* the LFOs for all tracks (a track's own: its steps, in tick) */
+        if (lfo_on(n) && S.lfo[n].tgt == LT_FX + k && lfo_fx(n, k, pos, amt)) on = 1;
     return on;
 }
 
 
-static void lfo_hit(int ch, float pos, int *prob, int *dly)
+static void lfo_hit(int lane, float pos, int *prob, int *dly)
 {
+    const int which[3] = {0, lane_trk(lane) + 1, lfo_drum(lane)};
     static const uint8_t NOTE_FX[3] = {FX_FM, FX_PITCH, FX_MORPH};
-    int i, n;
+    int i, n, ns = 0;
     float p = (float)*prob, dl = (float)*dly;
-    HM.vol = HM.pit = HM.pan = HM.dec = HM.tone = 0.0f;
+    HM.vol = HM.pit = HM.pan = HM.dec = HM.tone = HM.ds = HM.vs = 0.0f;
     HM.fx[0] = HM.fx[1] = HM.fx[2] = -1.0f;
-    HM.sk[0] = HM.sk[1] = 0;
-    for (i = 0; i < 2; i++) {
+    pl_memset(HM.sk, 0, sizeof HM.sk);
+    for (i = 0; i < 6; i++) {                      /* LFO 1 of all, the track, the drum; then LFO 2 of each */
         const lfo_t *l;
         float m;
-        n = i ? ch + 1 : 0;
+        n = which[i % 3];
+        if (n < 0) continue;
+        n += i / 3 * NLFO;
         if (!lfo_on(n)) continue;
         l = &S.lfo[n];
         if (l->tgt >= LT_FX && l->tgt < LT_SYN) {
@@ -508,9 +779,11 @@ static void lfo_hit(int ch, float pos, int *prob, int *dly)
             continue;
         }
         m = (l->shape == LS_HIT ? (float)pl_rng_range(&RNG, -1000, 1000) / 1000.0f : lfo_wave(n, pos)) * (float)l->dep / 100.0f;
-        if (l->tgt >= LT_SYN) {                    /* a synth's own value, for this note (the engine moves it) */
-            HM.sk[i] = (int8_t)(l->tgt - LT_SYN + 1);
-            HM.sv[i] = (int8_t)pl_clampi((int)(m * 100.0f), -100, 100);
+        if ((l->tgt >= LT_SYN && l->tgt < LT_DSEND) || l->tgt >= LT_VCUT) {   /* a value of the sound, for this note */
+            if (ns < ENG_NMOD) {
+                HM.sk[ns] = (uint8_t)(l->tgt >= LT_VCUT ? EM_VCUT + l->tgt - LT_VCUT : l->tgt - LT_SYN + 1);
+                HM.sv[ns++] = (int8_t)pl_clampi((int)(m * 100.0f), -100, 100);
+            }
             continue;
         }
         switch (l->tgt) {
@@ -520,11 +793,13 @@ static void lfo_hit(int ch, float pos, int *prob, int *dly)
         case LT_DELAY: dl += m * 8.0f; break;
         case LT_DECAY: HM.dec += m * 2.0f; break;
         case LT_TONE: HM.tone += m * 10.0f; break;
+        case LT_DSEND: HM.ds += m * 100.0f; break;
+        case LT_VERB: HM.vs += m * 100.0f; break;
         default: p += m * 100.0f; break;           /* LT_CHANCE */
         }
     }
     *prob = pl_clampi((int)(p + 0.5f), 0, 100);
-    *dly = pl_clampi((int)(dl + 0.5f), 0, 7);
+    *dly = pl_clampi((int)pl_floorf(dl + 0.5f), pl_mini(*dly, 0), 7);   /* (an LFO only delays: early is the step's own) */
     hm_on = 1;
 }
 
@@ -533,7 +808,7 @@ static void lfo_hit(int ch, float pos, int *prob, int *dly)
 int pattern_has_notes(int slot)
 {
     int i, s;
-    for (i = 0; i < NTRK; i++)
+    for (i = 0; i < NLANE; i++)
         for (s = 0; s < STEPS; s++)
             if (S.pat[slot].t[i].s[s].on) return 1;
     return 0;
@@ -549,13 +824,53 @@ static void track_init(track_t *t)
 void pattern_clear(int slot)
 {
     int i;
-    for (i = 0; i < NTRK; i++) track_init(&S.pat[slot].t[i]);
+    for (i = 0; i < NLANE; i++) track_init(&S.pat[slot].t[i]);
     pl_memset(S.pat[slot].fx, 0, sizeof S.pat[slot].fx);
+    pl_memset(S.pat[slot].lk, 0, sizeof S.pat[slot].lk);
 }
 
-void pattern_copy(int dst, int src)      /* the notes and the kit */
+void p_split(pattern_t *p)               /* P1's lane may hold notes of any of P's sounds: each to its own */
+{
+    const int len = p->t[TRK_PERC].len, div = p->t[TRK_PERC].div;
+    int k, s;
+    for (k = 1; k < 4; k++) {
+        track_init(&p->t[TRK_PERC + k]);
+        p->t[TRK_PERC + k].len = (uint8_t)len;
+        p->t[TRK_PERC + k].div = (uint8_t)div;
+    }
+    for (s = 0; s < STEPS; s++) {
+        step_t *st = &p->t[TRK_PERC].s[s];
+        k = st->snd & 3;
+        if (!st->on) st->snd = 0;
+        else if (k) { p->t[TRK_PERC + k].s[s] = *st; st->on = 0; st->snd = 0; }
+    }
+}
+
+/* a song from before B, S and M had one sound: in each pattern the sound a track played (the most, if several)
+ * moves to its slot 1, so it sounds as it did */
+void one_sound(int slot)
+{
+    int t, s, k, best;
+    for (t = 0; t < TRK_PERC; t++) {
+        track_t *tr = &S.pat[slot].t[t];
+        int n[4] = {0, 0, 0, 0};
+        for (s = 0; s < STEPS; s++) if (tr->s[s].on) n[tr->s[s].snd & 3]++;
+        for (best = 0, k = 1; k < 4; k++) if (n[k] > n[best]) best = k;
+        if (best) {
+            const sound_t v = S.kit[slot][t][0];
+            const shape_t sh = S.shape[slot][t][0];
+            S.kit[slot][t][0] = S.kit[slot][t][best]; S.kit[slot][t][best] = v;
+            S.shape[slot][t][0] = S.shape[slot][t][best]; S.shape[slot][t][best] = sh;
+            S.kown[slot] = 1;
+        }
+        for (s = 0; s < STEPS; s++) tr->s[s].snd = 0;
+    }
+}
+
+void pattern_copy(int dst, int src)      /* the notes, the kit and the mix */
 {
     S.pat[dst] = S.pat[src];
+    S.mx[dst] = S.mx[src];
     pl_memcpy(S.kit[dst], S.kit[src], sizeof S.kit[dst]);
     pl_memcpy(S.shape[dst], S.shape[src], sizeof S.shape[dst]);
     S.kown[dst] = S.kown[src];
@@ -571,16 +886,68 @@ void track_clear(int slot, int ch)
 void song_new(void)
 {
     int n, k;
-    for (n = 0; n < SLOTS; n++) { pattern_clear(n); S.song[n] = 0; S.rep[n] = 1; }
+    for (n = 0; n < SLOTS; n++) pattern_clear(n);
+    pl_memset(&S.list, 0, sizeof S.list);
+    S.list.n = 1;
+    S.list.row[0].rep = 1;
     S.song_on = 0;
-    S.swing = 50;
     S.bpm = 120;
     for (k = 0; k < NFX; k++) S.fxamt[k] = fx_default_amt(k);
     S.mix.vol = 80; S.mix.comp = 0; S.mix.drive = 0; S.mix.verb = 0;
+    S.space = SPACE_DEF;
     tmix_default();
     lfo_default();
-    S.morph = 0.0f;
     kit_default();
+    Q.drums_all = 1;
+}
+
+/* ------------------------------------------------------------ the song's rows */
+
+void song_mutes(int row)
+{
+    const int m = S.list.row[row].mute;
+    int i;
+    for (i = 0; i < NTRK; i++) CH[i].mute = (uint8_t)((m >> i) & 1);
+    CH[TRK_PERC].smute = (uint8_t)(m >> 4);
+}
+
+int song_row_playing(void)
+{
+    return S.song_on && Q.playing && Q.song_play > 0 && Q.song_pos > 0 && Q.song_pos <= S.list.n ? Q.song_pos - 1 : -1;
+}
+
+void song_row_insert(int row)
+{
+    const int at = row + 1;
+    int i;
+    if (S.list.n >= SONG_MAX || row < 0 || row >= S.list.n) return;
+    for (i = S.list.n; i > at; i--) S.list.row[i] = S.list.row[i - 1];
+    S.list.row[at] = S.list.row[row];
+    S.list.n++;
+    if (!Q.song_play) { if (at < Q.song_pos) Q.song_pos++; }         /* (the playing or next row stays that one) */
+    else if (at <= Q.song_pos - 1) Q.song_pos++;
+}
+
+void song_row_delete(int row)
+{
+    int i;
+    if (S.list.n <= 1 || row < 0 || row >= S.list.n) return;
+    for (i = row; i < S.list.n - 1; i++) S.list.row[i] = S.list.row[i + 1];
+    pl_memset(&S.list.row[--S.list.n], 0, sizeof S.list.row[0]);
+    if (!Q.song_play) { if (row < Q.song_pos) Q.song_pos--; }        /* (song_pos: the next one's index) */
+    else if (row < Q.song_pos - 1) Q.song_pos--;
+    else if (row == Q.song_pos - 1) { Q.song_pos = row; Q.song_play = 0; }   /* the playing one: the one after it next */
+}
+
+void song_row_swap(int a, int b)
+{
+    songrow_t t;
+    int at;
+    if (a < 0 || b < 0 || a >= S.list.n || b >= S.list.n) return;
+    t = S.list.row[a]; S.list.row[a] = S.list.row[b]; S.list.row[b] = t;
+    at = Q.song_play ? Q.song_pos - 1 : Q.song_pos;                   /* the playing (or next) row goes with it */
+    if (at == a) at = b; else if (at == b) at = a;
+    Q.song_pos = Q.song_play ? at + 1 : at;
 }
 
 /* ------------------------------------------------------------ the sequencer */
@@ -591,29 +958,45 @@ void seq_init(void)
     pl_memset(&Q, 0, sizeof Q);
     Q.queued = -1;
     Q.focus_fx = -1;
-    Q.solo = -1;
-    for (i = 0; i < NTRK; i++) Q.live_skip[i] = -1;
+    for (i = 0; i < NLANE; i++) Q.live_skip[i] = -1;
     for (i = 0; i < 16; i++) { Q.ring_t[i] = 0; Q.ring_slot[i] = -1; }
     Q.look = pl_f2u(eng_sr() * 0.06f);
-    for (i = 0; i < NTRK; i++) {
+    for (i = 0; i < NLANE; i++) {
         CH[i].mute = 0;
+        CH[i].smute = 0;
         CH[i].pos = -1; CH[i].loop = 0; CH[i].shown = -1; CH[i].apos = 0;
-        CH[i].last = step_default(i);
+        CH[i].last = step_default(lane_trk(i));
     }
     for (i = 0; i < STEPS; i++) Q.lane_pop[i] = 99;
     for (i = 0; i < NFX; i++) Q.fx_use[i] = S.fxamt[i];
 }
 
+/* how far ahead of its place the earliest step comes (a nudge to the left), in samples: the ticks are scheduled
+ * that much sooner. Nothing nudged early: nothing changes */
+static uint32_t early PL_POOL;
+static void early_scan(void)
+{
+    int n, i, k, m = 0;
+    for (n = 0; n < SLOTS; n++)
+        for (i = 0; i < NLANE; i++)
+            for (k = 0; k < STEPS; k++) {
+                const step_t *st = &S.pat[n].t[i].s[k];
+                if (st->on && -st->dly > m) m = -st->dly;
+            }
+    early = pl_f2u(seq_step_samples() * (float)m / 8.0f);
+}
+
 static void start_here(void)
 {
     int i;
-    for (i = 0; i < NTRK; i++) { CH[i].pos = -1; CH[i].loop = 0; CH[i].shown = -1; }
+    for (i = 0; i < NLANE; i++) { CH[i].pos = -1; CH[i].loop = 0; CH[i].shown = -1; }
     Q.tick_count = 0;
     Q.song_pos = Q.run_from;
-    Q.song_left = 0;
+    Q.song_play = 0;
     Q.hold_mode = 0;
     pl_memset(TH, 0, sizeof TH);
-    Q.next_sample = eng_now() + Q.look;
+    early_scan();
+    Q.next_sample = eng_now() + Q.look + early;
     Q.frac = 0.0f;
     Q.playing = 1;
 }
@@ -652,18 +1035,15 @@ static void tick(uint32_t t)
 
     if (Q.tick_count % STEPS == 0) {               /* bar line: change pattern here */
         int before = Q.cur_slot;
-        if (S.song_on && Q.song_left > 1 && Q.song_pos > 0 && S.song[Q.song_pos - 1] > 0) {
-            Q.song_left--;                         /* this position plays again (1.1: repeats) */
-        } else if (S.song_on) {
-            for (k = 1; k <= SLOTS; k++) {
-                int j = (Q.song_pos + k - 1) % SLOTS;   /* 0-based position */
-                if (S.song[j] > 0) {
-                    Q.song_pos = j + 1;
-                    Q.cur_slot = S.song[j] - 1;
-                    Q.song_left = S.rep[j] ? S.rep[j] : 1;
-                    break;
-                }
+        if (S.song_on) {
+            if (Q.song_play > 0 && Q.song_pos > 0 && Q.song_pos <= S.list.n && Q.song_play < S.list.row[Q.song_pos - 1].rep) {
+                Q.song_play++;                     /* this row plays again */
+            } else {
+                Q.song_pos = Q.song_pos % S.list.n + 1;
+                Q.song_play = 1;
+                song_mutes(Q.song_pos - 1);        /* a row starts with its own mutes */
             }
+            Q.cur_slot = S.list.row[Q.song_pos - 1].pat;
         } else if (Q.queued >= 0) {
             Q.cur_slot = Q.queued;
             Q.queued = -1;
@@ -671,9 +1051,10 @@ static void tick(uint32_t t)
         if (Q.cur_slot != before) {
             /* a new pattern starts every track on its step 1: tracks shorter than 16 (polymeter) run on
              * within a pattern, but must not carry their offset into the next one */
-            for (i = 0; i < NTRK; i++) { CH[i].pos = -1; CH[i].loop = 0; }
+            for (i = 0; i < NLANE; i++) { CH[i].pos = -1; CH[i].loop = 0; }
             Q.slot_pop = 0;
             seq_enter_slot(Q.cur_slot, before);
+            mix_send();                    /* its mix, from its first step */
         }
     }
 
@@ -730,8 +1111,8 @@ static void tick(uint32_t t)
      * Where none has one, the last moment something sounded, the same moment for all tracks; before, each
      * track went back to its own last note, so the kick (mostly the latest) rolled under everything. */
     if (anchor && (mode == 1 || mode == 2)) {
-        int gd[NTRK], dmin = 0x7FFF;
-        for (i = 0; i < NTRK; i++) {
+        int gd[NLANE], dmin = 0x7FFF;
+        for (i = 0; i < NLANE; i++) {
             const track_t *tr = &pat->t[i];
             int len = tr->len ? tr->len : STEPS, div = trk_div(tr), mul = trk_mul(tr), j, w;
             int p0 = CH[i].pos;
@@ -744,7 +1125,7 @@ static void tick(uint32_t t)
                 if (tr->s[(p0 - j + len) % len].on) { gd[i] = j * div * 2 / mul; G_ap[i] = (int8_t)((p0 - j + len) % len); break; }
             if (gd[i] < dmin) dmin = gd[i];
         }
-        for (i = 0; i < NTRK; i++) G_quiet[i] = (int8_t)(gd[i] != dmin);
+        for (i = 0; i < NLANE; i++) G_quiet[i] = (int8_t)(gd[i] != dmin);
     }
 
     dur = seq_step_samples();
@@ -752,7 +1133,8 @@ static void tick(uint32_t t)
     Q.ring_head = (Q.ring_head + 1) & 15;
     Q.ring_t[Q.ring_head] = t + sw;
     Q.ring_slot[Q.ring_head] = (int8_t)Q.cur_slot;
-    for (i = 0; i < NTRK; i++) {
+    for (i = 0; i < NLANE; i++) {
+        const int trk = lane_trk(i);
         chan_t *ch = &CH[i];
         track_t *tr = &pat->t[i];
         /* fine units: a track at 1/32 (mul 2) steps twice a tick, its second step half a sixteenth later;
@@ -761,10 +1143,19 @@ static void tick(uint32_t t)
         int on_grid = Q.tick_count % (uint32_t)div == 0;
         int tmode = mode, tskip = skip, trep = rep_len, trat = ratchet, tanchor, tsince;
         float sdur = dur / (float)mul;               /* one step of this track (at div 1) */
-        if (mode == 0 && !skip && lfo_on(i + 1)) {   /* the track's own LFO: a roll, repeat or skip on its steps */
-            int tg = S.lfo[i + 1].tgt - LT_FX;
+        int ln = trk + 1;                            /* a drum's own LFO, if it works the steps, before D's */
+        {   /* of LFO 1 and 2, the first that works the steps */
+            const int c[4] = {lfo_drum(i), trk + 1, lfo_drum(i) < 0 ? -1 : lfo_drum(i) + NLFO, trk + 1 + NLFO};
+            int q;
+            for (q = 0; q < 4; q++) {
+                const int tg = c[q] >= 0 && lfo_on(c[q]) ? S.lfo[c[q]].tgt - LT_FX : -1;
+                if (tg == FX_ROLL || tg == FX_REP || tg == FX_SKIP) { ln = c[q]; break; }
+            }
+        }
+        if (mode == 0 && !skip && lfo_on(ln)) {      /* the track's own LFO: a roll, repeat or skip on its steps */
+            int tg = S.lfo[ln].tgt - LT_FX;
             float a;
-            if ((tg == FX_ROLL || tg == FX_REP || tg == FX_SKIP) && lfo_fx(i + 1, tg, (float)Q.tick_count, &a)) {
+            if ((tg == FX_ROLL || tg == FX_REP || tg == FX_SKIP) && lfo_fx(ln, tg, (float)Q.tick_count, &a)) {
                 if (tg == FX_ROLL) { tmode = 1; trat = (int)fx_value_of(FX_ROLL, a); }
                 else if (tg == FX_REP) { tmode = 2; trep = (int)fx_value_of(FX_REP, a); }
                 else if (pl_rng_range(&RNG, 1, 100) <= (int)fx_value_of(FX_SKIP, a)) tskip = SKIPS[pl_rng_range(&RNG, 0, 4)];
@@ -813,11 +1204,13 @@ static void tick(uint32_t t)
             if (fire && !Q.sync_silent) {
                 const step_t *st = Q.ev_amt ? ev_step(i, tr, play, len) : &tr->s[play];
                 int prob = st ? st->prob : 100, dly = st ? st->dly : 0;
-                if (st && st->on && lfo_of_track(i)) lfo_hit(i, (float)Q.tick_count + (float)sub / (float)mul, &prob, &dly);
-                if (st && st->on && !ch_silent(i) && (st->met <= 1 || ch->loop % st->met == st->mph) &&
+                if (st && st->on && lfo_of_lane(i)) lfo_hit(i, (float)Q.tick_count + (float)sub / (float)mul, &prob, &dly);
+                if (st && st->on && !lane_silent(i) && sub_plays(st, ch->loop) &&
                     (prob >= 100 || pl_rng_range(&RNG, 1, 100) <= prob)) {
-                    uint32_t when = t + sw + pl_f2u((float)sub * sdur + (float)dly * sdur / 8.0f);
+                    uint32_t when = t + sw + pl_f2u((float)sub * sdur + (float)(dly > 0 ? dly : 0) * sdur / 8.0f)
+                                    - pl_f2u((float)(dly < 0 ? -dly : 0) * sdur / 8.0f);
                     int r = trat > 1 ? trat : (st->rat > 1 ? st->rat : 1);   /* the live roll beats the step's own */
+                    seq_lock_step(play);
                     if (r > 1) {                       /* ratchet: r hits inside one step, fading a little */
                         float span = sdur * div / r, fall = trat > 1 ? 0.07f : 0.04f;
                         for (k = 0; k < r; k++)
@@ -825,6 +1218,7 @@ static void tick(uint32_t t)
                     } else {
                         seq_trigger(i, st, when, 1.0f);
                     }
+                    seq_lock_step(-1);
                     Q.hit_at[i][play] = when;
                 }
                 hm_on = 0;
@@ -849,12 +1243,13 @@ int seq_live_pad(int ch)
     uint32_t now = eng_now();
     int32_t best_d = 0x7FFFFFFF;
     int best = -1, k, slot, pos, future = 0;
-    track_t *tr = &S.pat[Q.cur_slot].t[ch];
+    const int lane = lane_of(ch, CH[ch].last.snd);
+    track_t *tr = &S.pat[Q.cur_slot].t[lane];
     int div = trk_div(tr), mul = trk_mul(tr), len = tr->len ? tr->len : STEPS;
     step_t *st;
     for (k = 0; k < 16; k++) {
         int32_t d;
-        if (Q.ring_slot[k] < 0 || Q.ring_pos[k][ch] < 0) continue;
+        if (Q.ring_slot[k] < 0 || Q.ring_pos[k][lane] < 0) continue;
         d = (int32_t)(Q.ring_t[k] - now);
         if (d < 0) d = -d;
         if (d < best_d) { best_d = d; best = k; }
@@ -864,14 +1259,14 @@ int seq_live_pad(int ch)
         if (d < 0) d = -d;
         if (d < best_d) future = 1;               /* the next step, not scheduled yet */
     }
-    if (future) { slot = Q.cur_slot; pos = (CH[ch].pos + 1) % len; }
+    if (future) { slot = Q.cur_slot; pos = (CH[lane].pos + 1) % len; }
     else if (best >= 0) {
-        slot = Q.ring_slot[best]; pos = Q.ring_pos[best][ch];
+        slot = Q.ring_slot[best]; pos = Q.ring_pos[best][lane];
         if (mul > 1 && (int32_t)(now - Q.ring_t[best]) > (int32_t)(seq_step_samples() / 4.0f))
             pos = (pos + 1) % len;                /* 1/32: the second step of that sixteenth */
     }
     else { seq_audition(ch, CH[ch].last.snd & 3); return 0; }
-    st = &S.pat[slot].t[ch].s[pos];
+    st = &S.pat[slot].t[lane].s[pos];
     if (st->on) return 0;                         /* a note is there already: the sequencer plays it */
     *st = CH[ch].last;
     st->on = 1; st->dly = 0; st->met = 1; st->mph = 0; st->prob = 100; st->rat = 1;
@@ -882,8 +1277,9 @@ int seq_live_pad(int ch)
         while (p < PIT_LO) p += 12;
         st->pit = (int8_t)p;
     }
-    if (future) Q.live_skip[ch] = (int)Q.tick_count;
-    seq_trigger(ch, st, now, 1.0f);
+    if (ch == TRK_PERC) st->snd = (int8_t)(lane - TRK_PERC);
+    if (future) Q.live_skip[lane] = (int)Q.tick_count;
+    seq_trigger(lane, st, now, 1.0f);
     return 1;
 }
 
@@ -892,13 +1288,15 @@ uint32_t seq_stop_at PL_POOL;                        /* (the viewer's WAV of a s
 void seq_schedule(uint32_t extra)
 {
     uint32_t now, horizon;
+    if (mix_slot != Q.cur_slot) mix_send();   /* another pattern was picked or a song loaded */
     if (!Q.playing) return;
     now = eng_now();
     if ((int32_t)(Q.next_sample - (now - pl_f2u(eng_sr() * 0.2f))) < 0) {   /* after a long stall */
         Q.next_sample = now;
         Q.frac = 0.0f;
     }
-    horizon = now + Q.look + extra;
+    early_scan();
+    horizon = now + Q.look + extra + early;
     while ((int32_t)(Q.next_sample - horizon) < 0) {
         float acc;
         uint32_t whole;
@@ -948,6 +1346,7 @@ void seq_apply_fx(void)
         }
     }
     if (!Q.playing) { fxq_due = 0; fxq_has = 0; pl_memset(fxq_ok, 0, sizeof fxq_ok); }
+    if (!Q.playing) Q.fx_use[FX_ECHO] = S.fxamt[FX_ECHO];   /* the DELAY page's TIME, heard and shown at once */
     bits = Q.live_bits ? Q.live_bits : fxq_due;
     {   /* the LFOs that sweep an effect on the mix: now, not by the step (a hand on it wins) */
         static const uint8_t SW[4] = {FX_FILTER, FX_CRUSH, FX_FUZZ, FX_RING};
@@ -957,9 +1356,12 @@ void seq_apply_fx(void)
             k = SW[j];
             lfo_amt[j] = -1.0f;
             if (pos < 0.0f || Q.fx_live[k]) continue;
-            if (lfo_on(0) && S.lfo[0].tgt == LT_FX + k) {   /* (the mix: only the LFO for all tracks) */
-                if (lfo_fx(0, k, pos, &a)) { lfo_amt[j] = a; bits |= (uint16_t)(1u << k); }
-                else bits &= (uint16_t)~(1u << k);
+            {
+                n = lfo_on(0) && S.lfo[0].tgt == LT_FX + k ? 0 : NLFO;   /* (LFO 1 first) */
+                if (lfo_on(n) && S.lfo[n].tgt == LT_FX + k) {   /* (the mix: only the LFOs for all tracks) */
+                    if (lfo_fx(n, k, pos, &a)) { lfo_amt[j] = a; bits |= (uint16_t)(1u << k); }
+                    else bits &= (uint16_t)~(1u << k);
+                }
             }
         }
     }

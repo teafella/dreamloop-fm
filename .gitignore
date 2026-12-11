@@ -1,5 +1,7 @@
 build/
 host/sim
+host/*.o
+web/*.o
 host/eng_test
 host/out/
 host/cmp/*.o
@@ -7,3 +9,4 @@ host/cmp/one
 host/cmp/bench
 __pycache__/
 host/mirror_test
+host/*.dSYM/

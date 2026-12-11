@@ -21,7 +21,25 @@
 #define MIR_ROW_MAX (10u + MIR_W * 4u)          /* every pixel its own run */
 #define MIR_HOLD_MS 3000u
 
-enum { MIR_NONE, MIR_HELLO, MIR_HELLO_ALL, MIR_SOUND, MIR_INFO, MIR_FAST, MIR_FAST_ALL, MIR_TOUCH };
+enum { MIR_NONE, MIR_HELLO, MIR_HELLO_ALL, MIR_SOUND, MIR_INFO, MIR_FAST, MIR_FAST_ALL, MIR_TOUCH, MIR_PANEL };
+
+/* The panel from the computer, for automated tests (tools/fm1_remote.py): any button, key and knob.
+ *   computer -> FM-1   F0 7D 'F' 'B' b0 b1 b2 k0 k1 k2 k3 knob clicks F7
+ *                          b: the buttons held now (bit = B_FX ..), k: the note keys held now (bit = key 0..26), both
+ *                          7 bits a byte, low first; knob E_SELECT .. E_K4 turned by clicks - 64 (knob 127: none)
+ *   FM-1 -> computer   F0 7D 'F' 'B' F7      taken
+ * What is held is let go MIR_PANEL_HOLD_MS after the last message, so a lost cable leaves nothing pressed. */
+#define MIR_PANEL_HOLD_MS 1000u
+typedef struct { uint32_t buttons, keys; int knob, clicks; } mir_panel_t;
+static mir_panel_t mir_panel_read(const uint8_t *p)      /* a MIR_PANEL frame */
+{
+    mir_panel_t s;
+    s.buttons = (uint32_t)p[3] | (uint32_t)p[4] << 7 | (uint32_t)p[5] << 14;
+    s.keys = (uint32_t)p[6] | (uint32_t)p[7] << 7 | (uint32_t)p[8] << 14 | (uint32_t)p[9] << 21;
+    s.knob = p[10];
+    s.clicks = (int)p[11] - 64;
+    return s;
+}
 
 /* Touch from the viewer (PlayLoop's own): the fingers on the mirrored screen, in screen pixels.
  *   viewer -> FM-1   F0 7D 'F' 'T' n {id x_lo x_hi y_lo y_hi} x n F7    n 0..5 fingers held now, id 0..127 each
@@ -82,6 +100,7 @@ static int mir_parse(const uint8_t *p, uint32_t n)
 {
     if (n >= 4u && p[0] == 0x7Du && p[1] == 'F' && p[2] == 'T' && p[3] <= MIR_TOUCH_MAX && n == 4u + 5u * p[3])
         return MIR_TOUCH;
+    if (n == 12u && p[0] == 0x7Du && p[1] == 'F' && p[2] == 'B') return MIR_PANEL;
     if (n != 4u || p[0] != 0x7Du || p[1] != 'F') return MIR_NONE;
     if (p[2] == 'S')
         return p[3] == 0u ? MIR_HELLO : p[3] == 1u ? MIR_HELLO_ALL : p[3] == 2u ? MIR_SOUND :
@@ -183,7 +202,7 @@ static uint32_t mir_unpack7(uint8_t *b, const uint8_t *m, uint32_t n, uint32_t m
  *   viewer -> FM-1   F0 7D 'F' 'K' 07 F7                  encode it now
  *                    F0 7D 'F' 'K' 09 o0 o1 o2 F7         128 bytes from offset o (7 bits each, low first)
  *   FM-1 -> viewer   F0 7D 'F' 'K' 08 l0 l1 l2 s0 s1 s2 pattern mutes F7   length, sum of the bytes (21 bits),
- *                                                         the pattern on screen 0..15, mutes: bits 0..3, solo + 1 << 4
+ *                                                         the pattern on screen 0..15, mutes: bits 0..3
  *                    F0 7D 'F' 'K' 0A o0 o1 o2 <packed> F7 */
 #define MIR_SONG_CHUNK 128u
 /* Songs both ways (2.0.2): the same pieces read a library slot or the user sounds, and fill the blob back.

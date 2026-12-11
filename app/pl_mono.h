@@ -2,10 +2,10 @@
  * PlayLoop FM: a monome grid in the Launchpad's grid language (the app's half; pl_grid.c and the simulator).
  * A monome grid has pads only: x 0..15 from the left, y 0..7 from the top, one brightness level 0..15.
  * Its left 8 x 8 are the Launchpad's pads (steps, track, mute, punch-ins, drum pads, the amount slider). A 16 x 8
- * grid also has a right half with the frame's jobs: column 9 is the morph column (as the Launchpad's right column),
- * and its first six pads play / stop, arm REC, roll the pattern, roll the kit, undo and redo. An 8 x 8 grid leaves those to the FM-1's
- * keys (PLAY, REC; morph has its knob). A grid index here is the Launchpad's: a pad 11..88 (row * 10 + column, row 1
- * at the bottom), the morph column 19..89, play 91, REC 92, undo 93, redo 94, the kit dice 96 and the pattern dice 97. */
+ * grid also has a right half with the frame's jobs: column 9 is unused (as the Launchpad's right column),
+ * and the top row's first six pads play / stop, arm REC, roll the pattern, roll the kit, undo and redo. An 8 x 8 grid leaves those to the FM-1's
+ * keys (PLAY, REC). A grid index here is the Launchpad's: a pad 11..88 (row * 10 + column, row 1
+ * at the bottom), the right column 19..89, play 91, REC 92, undo 93, redo 94, the kit dice 96 and the pattern dice 97. */
 #pragma once
 
 #define MONO_PLAY 91

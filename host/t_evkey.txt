@@ -1,0 +1,12 @@
+# evolve on B S M: every note it brings in belongs to the key their voices sound in (each voice's own note 0; chord
+# voices with all their notes); the bass keeps its downbeat. Past 60 % some phrases end on a tritone substitution,
+# past 85 % in a major key on Coltrane changes
+wait 4600
+evkey 0
+evkey 6
+evkey -3
+evkey 1
+evkey 0 75
+evkey 0 50
+evkey 0 100 voices
+evkey 5 100 voices

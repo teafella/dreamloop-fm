@@ -4,6 +4,137 @@ Newest first.
 
 ## Next
 
+- **Delay and reverb have their own pages:** FX again from the effects page. Delay: time (the ECHO punch-in's),
+  feedback, tone. Reverb: amount, decay (AUTO follows the amount, as before), tone. KNOB 4 on both: the send of the
+  track or drum picked with B S M D, K S H P. The new settings are the song's; songs saved before sound the same.
+- **Song mode is a list.** Each row: a pattern, how often it plays (1 to 16) and its own mutes, up to 99 rows.
+  KNOB 1 or a white key: the pattern. KNOB 2: repeats. KNOB 3: move the row. KNOB 4: pick a row; past
+  the last, two clicks add a copy of it (the first says so). B S M D and K S H P mute for that row (the squares). Tap C: insert a copy of the row below it. Hold C: delete the row.
+  Beside the title: how long the song runs (m:ss).
+  Whichever of Song and Patterns you opened last is what plays: opening Song mid-pattern starts at the bar line, and
+  Patterns loops the current row's pattern with its mutes. SEQ from elsewhere returns to that one. Older songs load
+  with their empty positions left out; older firmware sees the first 16 rows.
+- **Every pattern has its own mix:** each track's and drum's level, drive, pan, delay and reverb sends, slide, and
+  swing. A new pattern takes the one in use, copying a pattern copies it, older songs give every pattern their one
+  mix. The sum (GLO) stays the song's. Tape stop and reverse now reach back 0.47 s.
+- **Two filters, two envelopes.** ENV goes Filter 1, ENV 1, Filter 2, ENV 2, with a small 1 or 2 on each icon.
+  Filter 2: low, band, high, bell, low shelf, high shelf or off, with its own cutoff, resonance and envelope amount
+  (on a classic drum it is the noise filter: low, band, high).
+- **ENV 2** is a second attack-decay envelope: Attack, Decay, Depth and **To**. To: off, either filter's cutoff or
+  resonance, pitch, level, pan, drive, noise, EQ frequency and gain, a synth's color and sub, a classic drum's mod
+  amount and rate, Plaits' timbre, harmonics, morph, aux and LPG, an LXR drum's own settings, and SKIN's and ACID's
+  knobs (the other drum engines fix theirs when a note starts: LFOs reach those). It starts where each voice already
+  had one: a classic drum's noise, an LXR drum's pitch, Plaits' timbre sweep, a synth's filter. Locks and LFOs reach it.
+  The synth presets have their own filter envelope again, as before the common one.
+- **LFOs** also reach the filters' knobs while a filter is off, an engine's envelope attack and an LXR drum's FINE.
+- **Edit page:** the scope fills the space above the knobs. No filter or envelope knobs here any more: gone are an
+  LXR drum's filter drive and the engines' HPF and LPF knobs. A classic drum's noise filter is Filter 2 and its noise
+  envelope ENV 2 (its shape is on Edit). LXR's pitch envelope is ENV 2; its two slopes have a SLOPE page, and repeat
+  moved to the CLICK page. Plaits' ENV knob is ENV 2's depth, and its LPG knob is LPGTONE. Sounds keep their values.
+- **Sends under your thumb.** Hold OCT- and turn ALGORITHM: the delay send of the picked track or drum. Hold OCT+:
+  its reverb send.
+- **Slide per lane.** Tracks page, KNOB 3: each note comes in from the last one's pitch (10 ms to 1 s), on any
+  sound.
+- **ENV is now filter and envelope pages, the same for every sound.** Filter: its curve, with Cutoff,
+  Resonance, Type (low, band, high, bell, comb, five vowels FORM-U O A E I, low pass gate, low and high shelf, off) and Env amt
+  (how far the envelope moves the cutoff). On a shelf the resonance knob is its Gain, -18 to +18 dB. ENV again: the envelope's
+  shape, with Attack, Decay, Sustain and Release; a sustaining note is held for the step's trigger length.
+  While the sound plays, a line and dot ride the envelope and the filter curve moves with it. Hold ENV:
+  another preset for this sound. These controls left the Synth pages, which are shorter for it. The old Sound page
+  (Tune, Decay, Tone, Target) is gone; values a song already has there still play.
+  Classic drums, engines, ACID and LXR drums sound as before. Synth voices now have one envelope for loudness and
+  filter, so they differ a little (pads the most). A song saved with this version needs this version.
+- **Parameter locks.** Hold a step and turn: ALGORITHM its level; Filter, ADSR, Synth and Mix pages any value, for
+  that step only. A held step shows each value as it will play, the locked ones inverted. PRESETS (or voice / model) gives the step another sound. Notes and chords stay in key and show by
+  name. Hold the step + CLEAR removes them. 64 per pattern, saved with the song.
+- **HOME knob 1 is the trigger length** (level is on ALGORITHM with a step held).
+- **The Groove page is gone; a second LFO takes its place.** LFO opens LFO 1, again LFO 2. Delay and reverb send
+  are new LFO targets. The Pitch page has Note and Octave only (older per-step bend values still play).
+- **Mix page picks stay.** Tap B S M D for that track's settings, tap again for the sum; K S H P for one drum
+  (again: the sum). Holding a key still works for as long as you hold it.
+  On the LFO pages a tap on MUTE now mutes the picked track or drum.
+- **LFOs reach every sound setting**, CUTOFF included, for synths, classic drums, engines and LXR drums. Each is
+  listed once and only where the track's sound has it, with a picture. (The PITCH punch-in target is now PITCH,
+  DELAY is called NUDGE.)
+- **Swing moved** from the Groove page to the Tracks page, KNOB 4. Nudge left the Groove page too (hold a step,
+  OCT- / OCT+), and a nudged note's square now sits left or right on the step view.
+- **A STEP shape:** nothing for the first half of the cycle, then the depth.
+- **Pitch LFOs stay in key**, and so do chord changes from an LFO on a chord engine's HARM.
+- **A delay send for every track and drum.** Pick a track on the Mix page: Pan, Drive, Delay, Reverb. The
+  delay is the ECHO punch-in's, at its time. The level row is gone from there (it is on ALGORITHM).
+- **ALGORITHM is the level of the picked track or drum**, and past 100 its drive (never below the drive
+  set on the mix page). Morph is now only the MORPH punch-in (and its
+  LFOs): the song-wide amount and the grid's morph column are gone.
+- **Every preset has a role** (kick, snare, hat, perc, bass, synth, melody), shown when you browse with PRESETS,
+  with where the sound comes from.
+- **Rolled sounds come from all presets**, by the track's role (B bass, S synth, M melody, each drum its own):
+  hold ENV for this sound, ARP (roll everything) for the whole kit. Humanize leaves the notes of bass, synth and
+  melody presets alone.
+- **Nudge, both ways.** Hold a step and press OCT- or OCT+ to move its note earlier or later, an eighth of a step
+  at a time (up to 7/8). The Delay knob on Groove is now **Nudge**. Older firmware plays an early note as a late one.
+- **D picks all four drums, a drum key one.** With D, its key and all four drum keys are lit, and the Tracks knobs,
+  white keys, clear, mute, ARP roll and humanize work on all four. With a drum key only that key is lit and
+  everything works on that drum.
+- Fixed: new songs gave D's four lanes four percussion sounds. They start as kick, snare, hat and perc, and sound
+  reset on a drum brings back its own kind. Undo messages name the right track.
+- **Tracks page shows all seven lanes** (B S M and the drums K S H P), each with its steps and length. A track or
+  drum key picks a lane; KNOB 1 sets its length, KNOB 2 its speed.
+- **Rolls stay in key.** A line rolled alone (B, S, M or the tuned perc) is moved into the key of the lines already
+  there, allowing for each voice's own note 0 and for chord voices; a roll of everything takes its key from the bass.
+- **Rolls write sub-sequences in the style.** Each style has its own set (dub and four are sparing; glitch, IDM and
+  ambient use many). A line's first note, the kick on the beats and the snare's backbeat are left alone by this.
+- **Evolve knows B, S and M.** It guesses the key their notes are in and only brings in notes of it. The bass keeps
+  its downbeat, with octave jumps and pickups; the synth varies accents, pushes stabs and revoices; the melody
+  swaps notes for neighbours and answers at the end of the bar. No ratchets on any of them. The key is read from
+  what each voice really sounds, chord voices (Plaits CHORD, STRMCH, CHIP) with all their notes, and such a voice
+  only moves to roots where its whole chord fits. Past 60 %, some phrases end on a tritone substitution (bII7);
+  past 85 %, in a major key with notes enough, on Coltrane changes (bVI VII7 III V7) into the downbeat. A substitute
+  chord only comes in where it shares a tone with what you play there; synth and melody take the shared tones
+  (3rds and 7ths first), chords move only to chords with a note in common, and each line's first note stays put.
+- Fixed: a long TAPE brake ran past the capture buffer and jumped back to full speed. The brake now goes up to 1.1 s.
+- The drum keys (K S H P) light on every hit of their drum; the picked one stays lit and dips with its hits.
+- **ARP rolls what is picked:** with D all four drums together in the chosen style, with a drum key just that drum.
+  Holding `ARP` still rolls every track.
+- Fixed: edits made while playing could be lost at power-off if the background save could not finish (for example
+  while a computer recorded the audio over USB). Stopping now saves them.
+- **No more solo:** the mute key only mutes, however long it is held.
+- **The drums have their own LFOs:** on the LFO page, hold a drum key and turn the knobs (a tap picks it). D's tab
+  shows the four as small squares, with a dot on those whose LFO is on.
+- **Sub-sequences** replace the Loops knob: a step plays on chosen passes of its lane, shown as diamonds (plays)
+  and underscores (rests). Every pattern of 2, 3 and 4 passes that is not a shorter one repeated (20, plus ALL). Songs
+  with the old Loops settings load and save as before; the new patterns need this version.
+- **Tracks are B, S, M and D** (bass, synth, melody, drum machine). B, S and M have one sound each. D has four
+  drums, **D-K, D-S, D-H, D-P** (kick, snare, hat, perc), each with its own sequencer lane (steps, length, clock),
+  voice, mute and level, pan, drive and reverb on the mixer. The four keys after D pick one of its drums from any track; the D tab
+  shows the four as small squares. The mute key is shown as `X` (M is now a track).
+- Popups and labels say Kick, Snare, Hat, Perc, Bass, Synth and Melody; the letters stay in the small places.
+- The on-screen key map labels the drum keys K S H P (kick, snare, hat, perc).
+- Old songs load as they sounded: on B, S and M the sound each pattern played becomes the track's sound, and P's
+  notes move to the lane of their drum.
+- The dice write by role: a bass on B, chords or stabs on S, a melody on M, in one key, and kick, snare, hat and
+  perc patterns on D. MELODY, MINIMAL and DRONE now add a simple beat on D.
+- General MIDI drum notes all play D.
+- The capture buffer for tape stop and reverse is 0.58 s.
+- Fix: the MODEL bar on the Synth page jumped about on ANALOG, TRX, EFM and PLAITS (it followed the engine's number,
+  not its place in the list).
+- **DreamLoop FM boot screen** (Sleepy Circuits' fork): the Sleepy face draws itself and turns once while loading,
+  in place of the flying cubes.
+- **More voices.** On the Synth page, knob 1 (VOICE) now goes sine, triangle, saw, synth, **ANALOG** (808, 909,
+  ACID, SKIN), **TRX**, **EFM**, **PLAITS** and **LXR**; knob 2 picks the engine or type of that voice.
+  - ANALOG, TRX, EFM: [Hortator](https://github.com/DeadActive/hortator) drum-v1.0.1's synthesized engines with its
+    factory presets. No samples. Its six ports of Plaits' drums are left out; sounds saved with them play on
+    Plaits' own BD, SD and HH.
+  - PLAITS: all 24 engines of Mutable Instruments' Plaits, including the third bank (firmware 1.2). One voice a
+    track. SPEECH has its vowels but not the spoken words; the wavetables are stored at half resolution.
+  - LXR: DRUM, SNARE, CYMBAL, HIHAT and OPENHAT, ported from [Elixir](https://github.com/dmajka/elixir), with its
+    sound settings on their own pages (not its per-voice LFO). A build made with the private kit data has the kits' 765 different
+    drums as presets (PRESETS knob, L1..L765), grouped bass drum, snare, closed hat, open hat, cymbal, other drums.
+- Fix: the preset knob could not get past the synth `bell` (it shares its name with the percussion bell).
+- **Edit pages:** tap EDIT for the next page, or hold EDIT and turn a knob to go either way.
+- LFOs can move an engine's knobs 3 to 8, or six of an LXR voice's settings, set for each note.
+- **Second core:** part of the voices render on the FM-1's second core. A unit that cannot run it falls back to one
+  (`tools/build.py --one-core` leaves it off). The mixer page (GLO) shows the DSP load; a message says when it is full.
+- Saved songs with the new voices need this version.
 - **Three synth styles in the dice:** MELODY, MINIMAL and DRONE (after AMBIENT) roll four synths in one key and
   mode, no drums. MELODY, a pop loop: four chords a bar each (I–V–vi–IV and kin, or i–VI–III–VII), bass with pushes into the
   next bar, chords held or pushed, a lead (e.piano, sync or brass) in eighths whose hook comes back each round

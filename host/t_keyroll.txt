@@ -1,0 +1,6 @@
+# the ARP rolls stay in key: a line rolled alone fits the lines already there; a roll of everything is in one key,
+# whatever note 0 each voice has
+wait 4600
+keyroll 0
+keyroll 3
+keyroll -4

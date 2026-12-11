@@ -1,0 +1,28 @@
+# every preset has a role; ENV held on FILTER / ADSR: a new preset of the slot's role
+wait 4600
+tap ENV
+down ENV
+wait 900
+up ENV
+wait 200
+roles
+shot er_toast
+tap S3
+tap ENV
+down ENV
+wait 900
+up ENV
+wait 200
+roles
+down ENV
+wait 900
+up ENV
+wait 200
+roles
+turn PRESETS 1
+wait 400
+shot er_browse
+turn PRESETS -1
+rolecheck
+# hold ARP: its sounds by role too
+allroles 20

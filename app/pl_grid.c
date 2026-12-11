@@ -1,15 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * PlayLoop FM: a Novation Launchpad Mini MK3 on the FM-1's USB port (SETUP > USB GRID), in programmer mode.
  *
- *            1    2    3    4    5    6    7    8      right column
- *   row 8  [ steps 1-4         ] [K] [mK]            [morph 100 %]
- *   row 7  [ steps 5-8         ] [S] [mS] [K] [S]    [   ...     ]
- *   row 6  [ steps 9-12        ] [H] [mH] [H] [P]    [   ...     ]
- *   row 5  [ steps 13-16       ] [P] [mP]            [   ...     ]
- *   row 4  [ punch-in 1-4      ] [ patterns 1-4   ]  [   ...     ]
- *   row 3  [ punch-in 5-8      ] [ patterns 5-8   ]  [   ...     ]
- *   row 2  [ punch-in 9-12     ] [ patterns 9-12  ]  [   ...     ]
- *   row 1  [ punch-in 13-16    ] [ patterns 13-16 ]  [morph 0 %  ]
+ *            1    2    3    4    5    6    7    8
+ *   row 8  [ steps 1-4         ] [K] [mK]
+ *   row 7  [ steps 5-8         ] [S] [mS] [K] [S]
+ *   row 6  [ steps 9-12        ] [H] [mH] [H] [P]
+ *   row 5  [ steps 13-16       ] [P] [mP]
+ *   row 4  [ punch-in 1-4      ] [ patterns 1-4   ]
+ *   row 3  [ punch-in 5-8      ] [ patterns 5-8   ]
+ *   row 2  [ punch-in 9-12     ] [ patterns 9-12  ]
+ *   row 1  [ punch-in 13-16    ] [ patterns 13-16 ]
  *   top row: the first button plays / stops, the second arms REC, the arrows left and right (third and fourth) undo
  *   and redo, Drums (the sixth, red) rolls the whole kit wide, as ENV held on SOUND (the notes stay, UNDO brings it
  *   back), Keys (the seventh, orange) rolls the whole pattern and the kit, as ARP held on RANDOM.
@@ -21,8 +21,7 @@
  * Steps: the track picked in column 5 (as the FM-1's grid and rail); a pad sets or clears its step. Column 6
  * mutes. The punch-ins (laid out as on the FM-1's punch-in page) work on every page, held as long as the pad;
  * while one is held, its scene plays over all 8 x 8 pads in hard white pixels, with the screen's clock (the held
- * pads stay marked). The right column is morph, held: the
- * button's height is the amount while it is down, and morph goes back where it was when it is let go.
+ * pads stay marked). The right column is unused.
  * The LEDs: what changed, as RGB SysEx (up to 12 a message), as far as the output ring has room.
  * A monome grid (plat_grid_model() 4) plays the same, its pads as the left 8 x 8 (pl_mono.h). */
 #include "pl_app.h"
@@ -44,7 +43,7 @@ static uint8_t lp_hit[NTRK];                 /* a drum pad just hit: frames it f
 static const uint8_t DEVID[3] = {0x0D, 0x0E, 0x0C};   /* SysEx device: Mini MK3, Pro MK3, X */
 static uint32_t lp_want[100], lp_led[100];   /* r << 16 | g << 8 | b, 0..127 each (lp_led 0xFFFFFFFF: unknown) */
 static uint8_t lp_trk_held;                  /* a track pad (column 5) held: 1 + its track; a step pad then sets its length */
-static uint8_t lp_prog, lp_morph_held[8], lp_amt_held[8];   /* the pad slider (column 8) for a held punch-in's amount */
+static uint8_t lp_prog, lp_amt_held[8];   /* the pad slider (column 8) for a held punch-in's amount */
 static int lp_state;
 
 static uint32_t rgb(int r, int g, int b)
@@ -59,7 +58,6 @@ static uint32_t dim(uint32_t c, int num, int den)
 static const uint32_t TRACK_RGB[NTRK] = {0x7F1000u, 0x7F5A00u, 0x00607Fu, 0x6A007Fu};
 #define WHITE 0x7F7F7Fu
 #define FX_RGB 0x7F7400u                     /* yellow */
-#define MORPH_RGB 0x10307Fu
 #define PAT_RGB 0x7F3A00u                    /* orange: the patterns, against the yellow punch-ins */
 
 static int pad(int col, int row) { return row * 10 + col; }   /* col 1..8, row 1 (bottom) .. 8 */
@@ -227,10 +225,10 @@ static void scene8(int fx, float b)
 
 static void compose(void)
 {
-    const step_t *s = S.pat[Q.cur_slot].t[Q.cur].s;
-    int i, held = -1, head = Q.playing ? CH[Q.cur].shown : -1, lvl, scene = 0;
+    const step_t *s = S.pat[Q.cur_slot].t[cur_lane()].s;
+    int i, head = Q.playing ? CH[cur_lane()].shown : -1, scene = 0;
     pl_memset(lp_want, 0, sizeof lp_want);
-    int len = S.pat[Q.cur_slot].t[Q.cur].len ? S.pat[Q.cur_slot].t[Q.cur].len : 16;
+    int len = S.pat[Q.cur_slot].t[cur_lane()].len ? S.pat[Q.cur_slot].t[cur_lane()].len : 16;
     for (i = 0; i < 16; i++) {                       /* the steps; past the track's end dimmer; a track pad held: its length */
         uint32_t c = s[i].on ? TRACK_RGB[Q.cur] : (i % 4 == 0 ? rgb(9, 9, 9) : 0u);
         if (i >= len) c = s[i].on ? dim(TRACK_RGB[Q.cur], 1, 6) : 0u;
@@ -263,18 +261,13 @@ static void compose(void)
                 for (x = 0; x < 7; x++) lp_want[pad(x + 1, 8 - y)] = (m8[y] >> x) & 1u ? WHITE : 0u;
             for (i = 0; i < NFX; i++) if (Q.fx_live[i]) lp_want[pad(1 + i % 4, 4 - i / 4)] = FX_RGB;
             {   /* column 8: the amount slider, lit up to the punch-in's amount, the touched pad white */
-                int top = -1, al = (int)(S.fxamt[fx] * 7.0f + 0.5f);
+                int top = -1, al = (int)(pl_minf(S.fxamt[fx] / fx_amt_max(fx), 1.0f) * 7.0f + 0.5f);
                 for (i = 0; i < 8; i++) if (lp_amt_held[i]) top = i;
                 for (i = 0; i < 8; i++)
                     lp_want[pad(8, i + 1)] = i == top ? WHITE : i <= al ? (i == al ? FX_RGB : dim(FX_RGB, 1, 3)) : rgb(6, 3, 0);
             }
         }
     }
-    for (i = 0; i < 8; i++) if (lp_morph_held[i]) held = i;
-    lvl = (int)(S.morph * 7.0f + 0.5f);              /* morph: lit up to its level, the held button white */
-    for (i = 0; i < 8; i++)
-        lp_want[pad(9, i + 1)] = i == held ? WHITE : i <= lvl && S.morph > 0.0f ? (i == lvl ? MORPH_RGB : dim(MORPH_RGB, 1, 4))
-                                                                                  : rgb(2, 3, 8);
     for (i = 0; i < NTRK && !scene; i++)             /* the drum pads: a punch-in's scene covers them (they still play) */
         lp_want[pad(7 + i % 2, 7 - i / 2)] = lp_hit[i] ? WHITE : i == Q.cur ? TRACK_RGB[i] : dim(TRACK_RGB[i], 1, 4);
     lp_want[LP_PLAY] = Q.playing ? rgb(0, 127, 20) : rgb(0, 14, 3);
@@ -387,7 +380,7 @@ void grid_mono_key(int x, int y, int down)           /* a monome key: the Launch
 {
     int i = mono_idx(x, y, plat_grid_cols());
     if (!i) return;
-    if (i % 10 == 9 || i > 90) grid_event(0xB0, (uint8_t)i, down ? 127u : 0u);          /* the morph column, play, REC: buttons */
+    if (i % 10 == 9 || i > 90) grid_event(0xB0, (uint8_t)i, down ? 127u : 0u);          /* the right column, play, REC: buttons */
     else grid_event(down ? 0x90 : 0x80, (uint8_t)i, down ? 127u : 0u);
 }
 
@@ -438,15 +431,6 @@ void grid_event(uint8_t status, uint8_t d1, uint8_t d2)
         return;
     }
     if (ty != 0xB0) return;
-    if (col == 9 && row >= 1 && row <= 8) {          /* morph, held */
-        int i, top = -1;
-        lp_morph_held[row - 1] = (uint8_t)on;
-        for (i = 0; i < 8; i++) if (lp_morph_held[i]) top = i;
-        if (on) ui_grid_morph(1, (float)(row - 1) / 7.0f);
-        else if (top >= 0) ui_grid_morph(1, (float)top / 7.0f);
-        else ui_grid_morph(0, 0.0f);
-        return;
-    }
     if (d1 == LP_PLAY && on) ui_grid_play();
     if (d1 == LP_REC && on) ui_grid_rec();
     if (d1 == LP_PDICE && on) { ui_grid_patdice(); lp_pdice_flash = 4; }
@@ -479,7 +463,6 @@ void grid_pump(void)
     if (st != 2) {
         if (lp_prog) {                               /* (gone: nothing stays held) */
             for (i = 0; i < NFX; i++) if (Q.fx_live[i]) ui_grid_fx(i, 0);
-            for (i = 0; i < 8; i++) if (lp_morph_held[i]) { lp_morph_held[i] = 0; ui_grid_morph(0, 0.0f); }
             for (i = 0; i < 8; i++) lp_amt_held[i] = 0;
             ui_grid_amount(0, 0.0f);
         }
@@ -489,7 +472,7 @@ void grid_pump(void)
     if (plat_grid_model() == 4) {                    /* a monome grid: levels as mext words, once its size is known */
         static int cols;
         int cc = plat_grid_cols(), sent = 0;
-        if (!lp_prog) { pl_memset(lp_led, 0xFF, sizeof lp_led); pl_memset(lp_morph_held, 0, sizeof lp_morph_held); pl_memset(lp_amt_held, 0, sizeof lp_amt_held); lp_prog = 1; }
+        if (!lp_prog) { pl_memset(lp_led, 0xFF, sizeof lp_led); pl_memset(lp_amt_held, 0, sizeof lp_amt_held); lp_prog = 1; }
         if (!cc) return;
         if (cc != cols) { cols = cc; pl_memset(lp_led, 0xFF, sizeof lp_led); }
         for (i = 0; i < NTRK; i++) if (lp_hit[i]) lp_hit[i]--;
@@ -522,7 +505,6 @@ void grid_pump(void)
             plat_grid_send(pg, 9);
         }
         pl_memset(lp_led, 0xFF, sizeof lp_led);
-        pl_memset(lp_morph_held, 0, sizeof lp_morph_held);
         pl_memset(lp_amt_held, 0, sizeof lp_amt_held);
         lp_prog = 1;
         return;

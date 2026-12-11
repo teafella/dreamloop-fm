@@ -1,6 +1,6 @@
 /* The synth voices (2.2) on their own: every T preset over two octaves. Checks the pitch (autocorrelation),
  * that the level sits near the drums', that nothing blows up or goes silent, and the cost of a voice
- * against a drum. Build: cc -O2 -std=gnu99 -I../app synth_test.c ../app/pl_engine.c ../app/pl_data.c -o /tmp/st */
+ * against a drum. Build: cc -O2 -std=gnu99 -I../app synth_test.c ../app/pl_engine.c ../app/pl_hort.c ../app/pl_data.c -o /tmp/st */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,13 +49,14 @@ int main(void)
     eng_set_master(1.0f);
     for (f = 0; f < LAB_NF; f++) {
         static const int NOTE[4] = {-12, 0, 7, 12};
-        const float *p = LAB_F[f].p;
+        const factory_t fy = lab_f(f);
+        const float *p = fy.p;
         int j;
-        if (LAB_F[f].fam != 'T') continue;
+        if (lab_f(f).fam != 'T' || lab_engine(lab_f(f).p)) continue;   /* (ACID: hort_test.c) */
         ntone++;
         memcpy(kit[0][3][0], p, sizeof kit[0][3][0]);
         kit[0][3][0][11] = 0.0f;                                  /* the pitch without the glide (see below) */
-        printf("%-9s", LAB_F[f].name);
+        printf("%-9s", lab_f(f).name);
         for (j = 0; j < 4; j++) {
             double want = p[1] * pow(2.0, NOTE[j] / 12.0), got, pk = 0, rms = 0;
             int i, n = SRATE * 6 / 10, a = SRATE / 20, w = SRATE / 5;
@@ -88,12 +89,12 @@ int main(void)
         int c, i;
         for (c = 0; c < 4; c++) {
             double pk = 0;
-            memcpy(kit[0][c][0], LAB_F[c * 12].p, sizeof kit[0][c][0]);
+            memcpy(kit[0][c][0], lab_f(c * 12).p, sizeof kit[0][c][0]);
             memset(L, 0, sizeof L);
             eng_trigger(c, 0, eng_now() + 64, 1.0f, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0);
             render(SRATE / 2);
             for (i = 0; i < SRATE / 2; i++) if (fabs(L[i]) > pk) pk = fabs(L[i]);
-            printf("%s pk %.2f  ", LAB_F[c * 12].name, pk);
+            printf("%s pk %.2f  ", lab_f(c * 12).name, pk);
             render(SRATE);
         }
         printf("\n");
@@ -101,11 +102,11 @@ int main(void)
     {   /* cost: four synth voices against four drums, a long note each, 10 s */
         int c, rep;
         clock_t t0, t1, t2;
-        for (c = 0; c < 4; c++) memcpy(kit[0][c][0], LAB_F[c * 12].p, sizeof kit[0][c][0]);
+        for (c = 0; c < 4; c++) memcpy(kit[0][c][0], lab_f(c * 12).p, sizeof kit[0][c][0]);
         t0 = clock();
         for (rep = 0; rep < 20; rep++) { for (c = 0; c < 4; c++) eng_trigger(c, 0, eng_now() + 8, 1, 0, 8, 1, 1, 0, 0, 0, 0, 0, 0); render(SRATE / 2); }
         t1 = clock();
-        for (c = 0; c < 4; c++) memcpy(kit[0][c][0], LAB_F[LAB_NF - 13 + c * 2].p, sizeof kit[0][c][0]);
+        for (c = 0; c < 4; c++) memcpy(kit[0][c][0], lab_f(48 + c * 2).p, sizeof kit[0][c][0]);   /* (T01 on) */
         for (rep = 0; rep < 20; rep++) { for (c = 0; c < 4; c++) eng_trigger(c, 0, eng_now() + 8, 1, 0, 8, 1, 1, 0, 0, 0, 0, 0, 0); render(SRATE / 2); }
         t2 = clock();
         printf("cost: 4 synths / 4 drums (long notes, with the bus) = %.2f\n", (double)(t2 - t1) / (double)(t1 - t0));
