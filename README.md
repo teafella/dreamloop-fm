@@ -19,8 +19,8 @@ Mint, Blueprint). Loop responsibly.
 Everything below is in this fork and not in upstream 2.1.1 (the full list, newest first, is in
 [CHANGELOG.md](CHANGELOG.md)):
 
-- **DELAY and REVERB pages.** FX again, twice: delay time, feedback and tone; reverb amount, decay and tone; KNOB 4 on
-  both is the send of the picked track or drum.
+- **DELAY and REVERB pages.** FX again, twice: delay time, feedback and tone; reverb amount, decay and tone; KNOB 4 is
+  the effect's amount, or with a track or drum picked, its send.
 - **SPACE reverb** (ported from upstream): the reverb amount goes both ways from OFF, right is ROOM, left is SPACE, a big
   dark hall of 2 to 25 seconds. The reverb now comes after DRIVE and COMP, and the drive and compressor are retuned.
 - **USB out at full level.** The MASTER pot sets the speaker and headphones only; the USB audio feed always carries the
@@ -97,11 +97,11 @@ OCT- / OCT+ walk them, or hold HOME for the overview.
 | **Steps (HOME)** | the 16 steps; hold a step: trigger length (KNOB 1), ratchet, chance, sub-sequence (◆ plays, _ rests, 2 to 4 passes), nudge with OCT- / OCT+. HOME again: **Tracks**, all seven lanes a row each: KNOB 1 length, 2 speed (×2, ×1, ½ …), 3 slide, 4 swing |
 | **Sound / Synth** | KNOB 1 VOICE, KNOB 2 the engine or type of it, then the voice's knobs (see Voices) |
 | **ENV** | Filter 1 (cutoff, resonance, type, envelope amount, with its curve), then the ADSR envelope, then Filter 2, then ENV 2 (attack, decay, depth, destination). Hold ENV: another preset for this sound |
-| **LFO** | LFO 1; again LFO 2, 3, 4 (four on every track). KNOB 1 target, then shape, rate, depth. D's drums each have their own: hold a drum key and turn. Targets reach every sound setting, the sends and the punch-ins |
+| **LFO** | LFO 1; again LFO 2, 3, 4 (four on every track). KNOB 1 target, then shape, rate, depth. D's drums each have their own: hold a drum key and turn. Targets reach every sound setting, the sends and the punch-ins. Unmuting a track or drum restarts its own LFOs on the nearest bar line (in a bar's second half: the next one), so a little early or late is the same |
 | **EDIT** | the voice's own parameters, a scope above the knobs. Tap EDIT for the next page, or hold EDIT and turn a knob to go either way |
 | **ARP / Random** | the pattern dice (below) |
-| **FX** | punch-ins. FX again: **Delay** (time, feedback, tone, send). FX again: **Reverb** (amount, decay, tone, send). B S M D and K S H P pick whose send KNOB 4 turns |
-| **GLO (Mix)** | the sum: level, compressor, drive, reverb (amount: right ROOM, left SPACE), with the B S M D rail. Tap a track or drum for its pan, drive, delay and reverb send; tap again for the sum. GLO again: **Setup** |
+| **FX** | punch-ins. FX again: **Delay** (time, feedback, tone, amount). FX again: **Reverb** (amount, decay, tone, amount). Both open on the master; B S M D or K S H P picks one and KNOB 4 is its send, the same key again: the master |
+| **GLO (Mix)** | the sum: level, compressor, drive, reverb (amount: right ROOM, left SPACE), with the B S M D rail. Tap a track or drum for its pan, drive, delay and reverb send; tap again for the sum. GLO again: **Setup**. Again: the final mix as a **spectrum** or a **goniometer** (any knob changes the view; on the goniometer ALGORITHM pans what is picked) |
 | **Patterns** | 16 patterns; tap one to play it, hold one and press another to copy, hold one and press ENV to give it its own kit |
 | **Song** | a list of rows (see below) |
 | **Setup** | clock sync, USB out, palette, MIDI notes channel and more |
@@ -114,20 +114,21 @@ MORPH. The knobs bend the effects live; with REC they are recorded into the effe
 shape ECHO too. TIME from the middle right is a note value (1/16, 1/8T,
 1/16., 1/8, 1/4T, 1/8., 1/4, 1/4.), from the middle left free time, 10 to 900 ms. Feedback runs 0–95 %, Tone is a DJ filter in the repeats: left of the middle darker
 (LP), right brighter and thinner (HP). Reverb DECAY is AUTO (follows the amount) or
-set by hand (ROOM 0.3 to 6 s, SPACE 2 to 25 s); TONE is the same filter in the tail. Sends stay per pattern; time, feedback, decay and
-tones are the song's. A song saved before these pages sounds the same.
+set by hand (ROOM 0.3 to 6 s, SPACE 2 to 25 s); TONE is the same filter in the tail. Sends stay per pattern; time, feedback, decay,
+the amounts and the tones are the song's. A song saved before these pages sounds the same.
 
 **Song mode is a list.** Each row is a pattern, how many times it plays (1 to 16) and its own mutes, up to 99 rows.
 KNOB 1 or a white key: the pattern; KNOB 2: repeats; KNOB 3: move the row; KNOB 4: pick a row (past the last, two clicks
 add a copy). B S M D and K S H P mute for that row. Tap C inserts a copy below; hold C deletes the row. The song's length
-shows beside the title. Whichever of Song and Patterns you opened last is what plays. Hold SEQ on the song page for fill
+shows beside the title. Whichever of Song and Patterns you opened last is what plays. Outside song mode, SEQ held and a white key picks that pattern from any page. Hold SEQ on the song page for fill
 song and more.
 
 **Keyboard.** Hold SCL on any page (or tap SCL again on Pitch): the 27 keys become a chromatic keyboard for the selected
 track, the screen shows a piano under a KEYBOARD banner. OCT- / OCT+ shift an octave, KNOB 1 picks the track, KNOB 2 the
 octave (±3). With REC on and playing, notes land on the nearest step with their pitch. FX held still fires punch-ins.
 
-**The dice (ARP).** Hold ARP to roll everything, or roll the picked track or drum. Styles: four, break, euclid, electro,
+**The dice (ARP).** Tap ARP to roll the notes of the picked track or drum; hold it for a new sound on it
+(D: all four drums; M also gets perc sounds). Styles: four, break, euclid, electro,
 hip hop, glitch, idm, trap, clicks, dub, garage, ambient, and the synth styles MELODY (a pop loop: four chords, pushing
 bass, a lead hook with question and answer), MINIMAL (a Reich-style phase piece) and DRONE. Rolls write by role (bass on
 B, chords or stabs on S, a melody on M, kick, snare, hat and perc on D), in one key, with sub-sequences in the style.
@@ -135,9 +136,12 @@ Hold ENV for this sound, hold a track key + ARP to humanize it. EVOLVE changes w
 Every pattern has its own kit: rolling on a new pattern leaves the others alone.
 
 **Saving** is automatic: 4 seconds after the last change the current song lands in the autosave and is loaded again at
-the next power-on. It also works while the song is playing (the FM-1 writes in small pieces between two audio blocks and
-erases nothing). It prepares the space while everything is stopped and nothing has been pressed for 4 seconds; if that is
-used up it saves at the next stop. While a computer records over USB audio, saving waits for the stop. **Before flashing a
+the next power-on. While the song is playing, the autosave, SAVE and the settings are all written in small pieces
+between two audio blocks and nothing is erased, so the sound carries on; a SAVE then takes a few seconds (`saving 02...`,
+then `saved to 02`). The FM-1 prepares the space while everything is stopped and nothing has been pressed for 4 seconds.
+If that is used up, a SAVE plays to the end of the bar, goes quiet for about a second while it writes and prepares new
+space, then carries on from the next bar (the autosave just waits for a stop). Following another clock, or while a
+computer records over USB audio, it cannot break in and saves at the next stop: stop before switching off. **Before flashing a
 new firmware, stop playback and wait a few seconds**, or the last edit can be lost.
 
 ## Voices
@@ -206,8 +210,8 @@ With MIDI IN the steps follow the clock and the sound is never stretched; tempo 
 arrives for 1 s it keeps running at the last tempo. A drum pad or computer on the MIDI notes channel (10) plays K S H P.
 
 **Launchpad / monome.** With USB out on GRID, a Launchpad shows the 16 patterns bottom right (orange, playing bright, next
-one blinking), the yellow punch-ins, the track and drum pads, a Drums button that rolls the kit wide, a Keys button that
-rolls the whole pattern, and undo / redo arrows. A monome 128 has the same on its right half.
+one blinking), the yellow punch-ins, the track and drum pads, two dice buttons for the picked
+track's sound, and undo / redo arrows. A monome 128 has the same on its right half.
 
 ## Browser emulator
 

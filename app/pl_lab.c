@@ -586,11 +586,11 @@ static int src_list(int role, int src, int at, int *out)
     return n;
 }
 
-/* any preset of the slot's role (D by its drum; B S M: bass, synth, melody). First where from, then which, so
- * LXR's many do not crowd out the rest; not the one already there */
+/* any preset of the slot's role (D by its drum; B S M: bass, synth, melody; M: half the time a perc instead).
+ * First where from, then which, so LXR's many do not crowd out the rest; not the one already there */
 void lab_roll(int ch, int snd)
 {
-    const int role = ch == TRK_PERC ? snd & 3 : ROLE_BASS + ch, was = list_find(&KIT(ch, snd));
+    const int role = ch == TRK_PERC ? snd & 3 : ch == 2 && pl_rng_range(&RNG, 0, 1) ? ROLE_PERC : ROLE_BASS + ch, was = list_find(&KIT(ch, snd));
     shape_t *k = &SHAPE(ch, snd);
     int srcs[NSRC], ns = 0, s, tries, i = was;
     for (s = 0; s < NSRC; s++) if (src_list(role, s, -1, 0)) srcs[ns++] = s;

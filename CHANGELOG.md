@@ -4,6 +4,35 @@ Newest first.
 
 ## Next
 
+- **SEQ held + a white key** picks that pattern from any page, without leaving it (not in song mode). Outside song mode,
+  SEQ on its own now changes page when let go.
+- **ALGORITHM shows a small popup** at the bottom (gain and drive; with OCT- or OCT+ held, the send), not a full
+  screen.
+- **Less load**: drive runs on both cores, one side each. The reverb and compressor stop on silence, a short hit on a
+  track at level zero is not rendered, and the delay at amount OFF takes nothing in.
+- **A third GLO page** shows the final mix: a spectrum or a goniometer (turn any knob; on the
+  goniometer ALGORITHM pans what is picked).
+  The spectrum is a smoothed line with a studio meter's fast rise and slow fall, tilted 4.5 dB an octave.
+- **DELAY and REVERB open on the master**, like MIX: knob 4 is the effect's amount (the delay has one now, over all
+  the sends). B S M D or a drum key picks one, knob 4 is then its send; the same key again: the master.
+- **The second core carries more**: the reverb now runs on it while the first does the other effects, and the tracks
+  are shared between the two by what each really takes. With every reverb send at full, the reverb is 1.5 ms later.
+- **Two core bars** under the DSP figure on MIX: how much of each audio buffer's time each core spends.
+  `cpu full: lighter voices` shows once each time MIX is opened, no longer over and over.
+- **No more pops with the MASTER pot down** when the CPU is maxed: the speaker's buffer is now written already
+  turned down (the USB full-level feed is made apart from it).
+- **Spectrum on the filter and Edit pages**: behind the FILTER 1 and FILTER 2 curves (now drawn from 20 Hz to 20 kHz)
+  and the Edit page's waveform, the live spectrum of the picked track or drum's sound, after its filters. The other filter, when it is on, is drawn there too as a thin dashed curve.
+- **Unmute restarts long LFOs**: a track's (or one drum's) own LFOs now count from the bar line nearest its last
+  unmute (in a bar's second half: the next line), so a 2, 4 or 8 bar LFO comes in from its start whether you unmute a
+  little early or late. The LFOs for all tracks run on.
+- **Saving no longer breaks up the sound**: SAVE to the library, a saved user sound and the settings are now written in
+  the background while the song plays, like the autosave (no erase, the sequencer keeps running). If there is no
+  prepared room left, a SAVE takes a short break at the end of the bar and playback goes on.
+- Rolled notes fit their length to the sound, Plaits and LXR sounds too (they had a fixed one); a drum or perc on
+  B S M is never stretched. A new sound (hold ARP) leaves the lengths as they are.
+- Hold ARP on RANDOM: a new sound for the picked track or drum (D: all four drums), the notes stay. No more whole-kit
+  roll (nor on the Launchpad). M's sound dice include the perc sounds.
 - ECHO / DELAY TIME is bipolar: right of the middle note values (now with 1/8T, 1/16. and 1/4T), left of it free time,
   10 to 900 ms. Older songs keep their time; older firmware reads a newer song's ECHO time wrong.
 - DELAY and REVERB Tone is a DJ filter in the feedback: the middle sounds as before, left of it darkens (LP), right

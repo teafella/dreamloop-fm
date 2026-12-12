@@ -75,7 +75,7 @@ void pl_app_frame(const pl_input_t *in_raw, uint32_t ms)
     U.dt = last_ms ? pl_clampf(pl_u2f(ms - last_ms) / 1000.0f, 0.001f, 0.1f) : 0.016f;
     last_ms = ms;
     now_ms = ms;
-    eng_set_master(master_gain(in.master));
+    eng_set_master(Q.brk == BRK_FLASH ? 0.0f : master_gain(in.master));   /* (a save's break: quiet) */
     if (SET.sync == 1) sync_apply();
     if (first_frame) {                           /* C held at power-on: the screen clock SAFE <-> FAST */
         first_frame = 0;
@@ -108,6 +108,8 @@ void pl_app_frame(const pl_input_t *in_raw, uint32_t ms)
         in.keys &= ~mask_in.keys;
         if (!mask_in.buttons && !mask_in.keys) swallow = 0;
     }
+    static uint8_t full_told;                    /* "cpu full" was shown since MIX was last opened */
+    if (U.page != PG_MIX) full_told = 0;
     if (U.page == PG_MIX) {                      /* meters only where they are shown: every frame */
         eng_meter_t m;
         float lv[4];
@@ -124,9 +126,10 @@ void pl_app_frame(const pl_input_t *in_raw, uint32_t ms)
         }
         if (frame % 48 == 0) {
             eng_meter(&m);
-            g_fmt(U.load_txt, sizeof U.load_txt, "DSP %d%%  MAX %d%% x%d", (int)(m.load_avg * 100.0f + 0.5f),
-                  (int)(m.load_peak * 100.0f + 0.5f), eng_core2(0) > 0 ? 2 : 1);
-            if (m.load_peak > 0.97f) toast("cpu full: lighter voices");
+            g_fmt(U.load_txt, sizeof U.load_txt, "DSP %d%%  MAX %d%%", (int)(m.load_avg * 100.0f + 0.5f),
+                  (int)(m.load_peak * 100.0f + 0.5f));
+            U.core_load[0] = m.core[0]; U.core_load[1] = m.core[1];
+            if (m.load_peak > 0.97f && !full_told) { full_told = 1; toast("cpu full: lighter voices"); }
         }
     }
     ui_frame(&in);

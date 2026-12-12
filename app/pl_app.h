@@ -169,9 +169,10 @@ typedef struct {
 typedef struct {                         /* the DELAY and REVERB pages (song-wide) */
     uint8_t dfb, dtone;                  /* the delay: feedback 0..95 %, tone 0..100 (50 middle) */
     uint8_t vdec, vtone;                 /* the reverb: decay 0 AUTO (with its amount) or 1..100, tone 0..100 */
+    uint8_t damt;                        /* the delay: how much of the sends reaches it, 0..100 */
 } space_t;
 #define DFB_MAX 95
-static const space_t SPACE_DEF = {55, 50, 0, 50};            /* as the effects sounded before they had pages */
+static const space_t SPACE_DEF = {55, 50, 0, 50, 100};            /* as the effects sounded before they had pages */
 static inline float verb_rt(int dec, int space)   /* ROOM 0.3 .. 6 s, SPACE 2 .. 25 s */
 {
     return (space ? 2.0f : 0.3f) * pl_exp2f((space ? 3.6438562f : 4.3219281f) * (float)(dec - 1) / 99.0f);
@@ -265,6 +266,8 @@ typedef struct {
     uint32_t next_sample;
     float frac;
     uint32_t look;                       /* samples ahead */
+    uint8_t brk;                         /* a break at the bar line to save: BRK_* */
+    uint32_t brk_at;                     /* ... the bar line's sample time */
     uint32_t beat_at;
     int bar_shown;                       /* 0..15, the bar position of the last scheduled step */
     int hold_mode, hold_start;
@@ -311,6 +314,10 @@ void seq_start(void);
 void seq_stop(void);
 void seq_toggle(void);
 void seq_schedule(uint32_t extra);       /* call often: schedules notes up to Q.look ahead */
+/* BRK_ASKED: play to the bar line; BRK_HELD: nothing more is scheduled; BRK_FLASH: that time has come, the
+ * output is muted and the flash may be erased (seq_resume goes on from the same step) */
+enum { BRK_NONE, BRK_ASKED, BRK_HELD, BRK_FLASH };
+void seq_resume(void);
 extern uint32_t seq_stop_at;             /* stop the sequencer at this 16th (the browser's WAV), 0 never */
 void seq_apply_fx(void);                 /* live / recorded fx to the engine, every frame */
 float seq_step_samples(void);
@@ -498,6 +505,7 @@ int rnd_key_step(const float *p, int tune, uint32_t key, int pit, int dir);   /*
 int rnd_chord_step(const float *p, int tune, uint32_t key, int pit, int at, int dir);   /* ... chord 0..10 */
 int rnd_key_snap(int lane, int pit, int off);   /* a note moved by off semitones, kept in the pattern's key */
 int rnd_chord_snap(int lane, int pit, int want);   /* the chord (knob 0..127) nearest want that stays in key; -1: none */
+uint32_t seq_lfo_zero(int n);          /* the step LFO n counts from: the bar its track or drum was last unmuted in */
 float lfo_wave(int n, float pos);        /* LFO n's wave at pos (steps since the start), -1..1 */
 float seq_pos_now(void);                 /* where the music is now, in steps; -1 stopped */
 extern const uint8_t LFO_RATE[NLRATE];   /* a cycle, in steps */

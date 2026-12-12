@@ -6,6 +6,7 @@
  * the gap to the next kick (hip hop, trap, clicks). */
 #include "pl_plaits.h"
 #include "pl_app.h"
+#include "pl_env.h"
 #include "pl_port.h"
 
 typedef struct {
@@ -406,15 +407,41 @@ static int deg(int scale, int d)
     return SCALES[scale][d] + o;
 }
 
+/* how long a sound rings at len 6 (s), and how much faster than len's 1.3 a step its time grows */
+static float sound_decay(const float *p, float *grow)
+{
+    *grow = 1.0f;
+    if (lab_lxr(p)) return env_s(lxr_get(p, lxr_decay_param(lxr_kind(p))));
+    if (lab_engine(p)) {                          /* len moves its DECAY knob, 16 an octave of len's factor */
+        *grow = 16.0f * 9.64f / 127.0f;
+        return env_s(pl_clampi((int)p[3], 0, 127));
+    }
+    return pl_maxf(p[3], 0.001f);                 /* classic and synth: seconds */
+}
+
 /* the gate: the note rings for about legato x the gap to the next one (a synth's decay is its T60, heard to
  * about a third of it); len 1..12 is the decay x 1.3^(len - 6) */
 static int8_t fit_gate(const float *p, int gap, float legato)
 {
-    float step_sec = 15.0f / (float)S.bpm, d = p[3], want;
-    if (lab_engine(p) || lab_lxr(p)) return (int8_t)(legato < 1.0f ? 5 : gap > 2 ? 8 : 6);   /* (no seconds to fit) */
+    float step_sec = 15.0f / (float)S.bpm, grow, x;
     if (legato < 1.0f && gap > 2) gap = 2;         /* short parts stay short however far the next note is */
-    want = (float)gap * step_sec * legato * 2.5f;
-    return (int8_t)pl_clampi(6 + (int)pl_floorf(pl_log2f(want / d) / pl_log2f(1.3f) + 0.5f), 1, 12);
+    if (lab_engine(p) && lab_model(p) == HORT_ACID)    /* ACID: len is its GATE (64 = one step), not the decay */
+        x = (float)gap * legato * 64.0f / pl_maxf(p[9], 1.0f);
+    else {
+        const float d = sound_decay(p, &grow);
+        x = pl_powf((float)gap * step_sec * legato * 2.5f / d, 1.0f / grow);
+    }
+    return (int8_t)pl_clampi(6 + (int)pl_floorf(pl_log2f(x) / pl_log2f(1.3f) + 0.5f), 1, 12);
+}
+
+/* a drum or a perc on a synth track: it keeps its own length, shorter if need be, never stretched */
+static void drum_gates(int t)
+{
+    track_t *tr = &S.pat[Q.cur_slot].t[t];
+    const int role = lab_role(&KIT(t, 0));
+    int s;
+    if (role < 0 || role > ROLE_PERC) return;
+    for (s = 0; s < STEPS; s++) if (tr->s[s].len > 6) tr->s[s].len = 6;
 }
 
 static int syn_voff;                             /* the part's place in the mix: basses under the kick, bells up */
@@ -963,12 +990,18 @@ static void t_drone(track_t *tr, int t)
 }
 
 static int factory_drum(const sound_t *v);
+/* a synth track holding a drum that is not its own: M may keep a perc (the dice give it one) */
+static int wrong_drum(int t)
+{
+    const int fam = factory_drum(&KIT(t, 0));
+    return fam >= 0 && !(t == 2 && fam == 3);
+}
 static void t_track(int t)
 {
     track_t *tr = &S.pat[Q.cur_slot].t[t];
     int s;
     t_harmony(0);
-    if (factory_drum(&KIT(t, 0)) >= 0) {             /* a drum still: this track gets its synths */
+    if (wrong_drum(t)) {                             /* a drum still: this track gets its synths */
         t_kit(t, SHAPE(t == 0 ? 1 : 0, 0).tune);
         S.kown[Q.cur_slot] = 1;
         kit_send_slot(Q.cur_slot);
@@ -1078,7 +1111,7 @@ static void roll_synth(int t)
     track_t *tr = &S.pat[Q.cur_slot].t[t];
     srecipe_t r;
     int s, swing = STYLES[SET.rnd_style % NSTYLES].swing;
-    if (factory_drum(&KIT(t, 0)) >= 0) {             /* a drum still: this track gets its synths */
+    if (wrong_drum(t)) {                             /* a drum still: this track gets its synths */
         syn_kit(t, SHAPE(t == 0 ? 1 : 0, 0).tune);
         S.kown[Q.cur_slot] = 1;
         kit_send_slot(Q.cur_slot);
@@ -1099,6 +1132,7 @@ void rnd_track(int lane)                 /* a lane, by its role */
     else if (tonal()) t_track(lane);
     else roll_synth(lane);
     if (lane < TRK_PERC || lane == TRK_PERC + 3) key_fit(lane);   /* B S M and the tuned perc: in key with the rest */
+    if (lane < TRK_PERC) drum_gates(lane);
     sub_roll(lane, lane >= TRK_PERC ? drum_style()->name : style_name(SET.rnd_style % NSTYLES));
 }
 
@@ -1240,12 +1274,11 @@ static void roll_drum(int i)                    /* i: the role, 0 kick 1 snare 2
         for (s = 0; s < len; s++) if (tr->s[s].on) hit[nh++] = s;
         for (h = 0; h < nh; h++) {
             step_t *x = &tr->s[hit[h]];
-            if (lab_engine(KIT(TRK_PERC, 0).p) || lab_lxr(KIT(TRK_PERC, 0).p)) continue;   /* (an engine's value 3 is not seconds) */
             int gap = h < nh - 1 ? hit[h + 1] - hit[h] : hit[0] + len - hit[h];
-            float d = KIT(TRK_PERC, 0).p[3] * pl_powf(1.2f, (float)SHAPE(TRK_PERC, 0).dec);
+            float grow, d = sound_decay(KIT(TRK_PERC, 0).p, &grow) * pl_powf(1.2f, (float)SHAPE(TRK_PERC, 0).dec);
             float want = (float)gap * step_sec * st->kfit;
             if (d > want)
-                x->len = (int8_t)pl_clampi(6 + (int)pl_floorf(pl_log2f(want / d) / pl_log2f(1.3f) + 0.5f), 1, 6);
+                x->len = (int8_t)pl_clampi(6 + (int)pl_floorf(pl_log2f(want / d) / (grow * pl_log2f(1.3f)) + 0.5f), 1, 6);
         }
     }
 }

@@ -90,7 +90,7 @@ static void draw_header_h(int hh)
     char b[16];
     int x, ty = (hh - 10) / 2;
     static const char *const *const ICONS[NPAGES] = {IC_VOL, IC_CHN, IC_PIT, IC_FLT, IC_ENV, IC_FLT, IC_ENV, IC_SYN, IC_RND, IC_FX, IC_FX, IC_FX, IC_MIX,
-                                                     IC_PAT, IC_SNG, IC_LIB, IC_CHN, IC_LFO, IC_LFO};
+                                                     IC_PAT, IC_SNG, IC_LIB, IC_CHN, IC_LFO, IC_LFO, IC_MIX};
     g_fill(0, 0, GW, hh, C_INK);
     g_icon(ICONS[U.page], 12, 3, ty - 1, 1, C_PAPER);
     icon_num(U.page, 3, ty - 1, 1, C_PAPER);
@@ -118,10 +118,7 @@ static void draw_header(void) { draw_header_h(HDR_H); }
 static int hdr_kind(void)
 {
     if (U.overlay == OV_TEMPO) return 1;
-    if (U.overlay == OV_LEVEL) return 2;
     if (U.overlay == OV_PRESET) return 3;
-    if (U.overlay == OV_DELAY) return 4;
-    if (U.overlay == OV_VERB) return 5;
     return 0;
 }
 
@@ -565,7 +562,7 @@ static void page_slots(kslot_t *k, char *cap, int capn, const char **hint)
         g_fmt(k[3].value, 20, "%d BAR%s", 1 << Q.ev_every, Q.ev_every ? "S" : "");
         k[3].frac = Q.ev_every / 3.0f;
         g_fmt(cap, capn, "ARP: roll %s", all_drums() && parts_held() < 0 ? trk_name(TRK_PERC) : lane_name(cur_lane()));
-        *hint = all_drums() && parts_held() < 0 ? "K S H P: one drum" : "hold ARP: all, SAVE: new";
+        *hint = all_drums() && parts_held() < 0 ? "K S H P: one drum" : "hold ARP: sound, SAVE: new";
         break;
     case PG_FX: {
         int fx = Q.focus_fx < 0 ? 0 : Q.focus_fx;
@@ -584,7 +581,8 @@ static void page_slots(kslot_t *k, char *cap, int capn, const char **hint)
     }
     case PG_DELAY: case PG_VERB: {
         const int verb = U.page == PG_VERB;
-        const tmix_t *t = ui_algo_mix();
+        const int sel = ui_mix_sel();
+        const tmix_t *t = sel >= LFO_DRUM ? &MX.pmix[sel - LFO_DRUM] : &MX.tmix[sel ? sel - 1 : 0];
         const int send = verb ? t->verb : t->dly, tone = verb ? S.space.vtone : S.space.dtone;
         if (verb) {
             verb_slot(&k[0], "Amount");
@@ -607,11 +605,22 @@ static void page_slots(kslot_t *k, char *cap, int capn, const char **hint)
         if (tone == 50) pl_strncpy(k[2].value, "0", 20);
         else g_fmt(k[2].value, 20, "%s %d", tone < 50 ? "LP" : "HP", tone < 50 ? (50 - tone) * 2 : (tone - 50) * 2);
         k[2].frac = (tone - 50) / 50.0f; k[2].bi = 1;
-        slot_label(&k[3], "Send");
-        if (send) g_fmt(k[3].value, 20, "%d%%", send); else pl_strncpy(k[3].value, "OFF", 20);
-        k[3].frac = send / 100.0f;
-        g_fmt(cap, capn, "Send: %s", t == &MX.tmix[Q.cur] ? trk_name(Q.cur) : part_name(CH[TRK_PERC].last.snd & 3));
-        *hint = verb && !S.mix.verb ? "Amount is off" : "B S M D: whose";
+        if (sel) {                                    /* a track or drum picked: its send */
+            slot_label(&k[3], "Send");
+            if (send) g_fmt(k[3].value, 20, "%d%%", send); else pl_strncpy(k[3].value, "OFF", 20);
+            k[3].frac = send / 100.0f;
+            g_fmt(cap, capn, "Send: %s", sel >= LFO_DRUM ? part_name(sel - LFO_DRUM) : trk_name(sel - 1));
+            *hint = "tap again: master";
+        } else {                                      /* the master: the effect's amount */
+            if (verb) verb_slot(&k[3], "Amount");
+            else {
+                slot_label(&k[3], "Amount");
+                if (S.space.damt) g_fmt(k[3].value, 20, "%d%%", S.space.damt); else pl_strncpy(k[3].value, "OFF", 20);
+                k[3].frac = S.space.damt / 100.0f;
+            }
+            pl_strncpy(cap, verb ? "Reverb: master" : "Delay: master", (size_t)capn);
+            *hint = "B S M D: a send";
+        }
         break;
     }
     case PG_MIX: {
@@ -902,59 +911,6 @@ static void draw_layer(int kind)
         g_text(b, 12, off + 160, C_PAPER);
         g_disc(GW - 24, off + 167, on ? 9 : 4, C_PAPER);
         g_text("Turn SELECT", 12, off + 214, C_PAPER);
-    } else if (kind == 2) {                            /* the track's level and drive (ALGORITHM) */
-        const tmix_t *t = ui_algo_mix();
-        int i;
-        pl_strncpy(b, t == &MX.tmix[Q.cur] ? trk_name(Q.cur) : part_name(CH[TRK_PERC].last.snd & 3), sizeof b);
-        upcase(b);
-        g_caps(b, 12, off + 14, 3, C_PAPER);
-        for (i = 0; i < 2; i++) {
-            const int v = i ? t->drive : t->lev, y = off + 52 + i * 86;
-            g_caps(i ? "DRIVE" : "LEVEL", 12, y, 3, C_PAPER);
-            g_itoa(v, b);
-            g_caps_r(b, GW - 12, y, 6, C_PAPER);
-            g_rect(12, y + 52, GW - 24, 12, C_PAPER);
-            g_fill(14, y + 54, (GW - 28) * v / 100, 8, C_PAPER);
-        }
-        g_text("Turn ALGORITHM", 12, off + 214, C_PAPER);
-    } else if (kind >= 4) {                            /* a send (OCT held, ALGORITHM) */
-        const tmix_t *t = ui_algo_mix();
-        const int verb = kind == 5, v = verb ? t->verb : t->dly, y = off + 70;
-        pl_strncpy(b, t == &MX.tmix[Q.cur] ? trk_name(Q.cur) : part_name(CH[TRK_PERC].last.snd & 3), sizeof b);
-        upcase(b);
-        g_caps(b, 12, off + 14, 3, C_PAPER);
-        g_caps(verb ? "REVERB" : "DELAY", 12, y, 4, C_PAPER);
-        g_itoa(v, b);
-        g_caps_r(b, GW - 12, y + 44, 6, C_PAPER);
-        g_rect(12, y + 96, GW - 24, 12, C_PAPER);
-        g_fill(14, y + 98, (GW - 28) * v / 100, 8, C_PAPER);
-        if (verb && !S.mix.verb) g_text("Reverb is off: GLO knob 4", 12, off + 192, C_PAPER);
-        g_text(verb ? "OCT+ and ALGORITHM" : "OCT- and ALGORITHM", 12, off + 214, C_PAPER);
-    } else {                                           /* a sound browsed */
-        int snd = CH[Q.cur].last.snd & 3;
-        g_fmt(b, sizeof b, "SOUND %s", snd_name(Q.cur, snd));
-        upcase(b);
-        g_caps(b, 12, off + 14, 3, C_PAPER);
-        /* its place in the list, then its name: one size for every name (the longest, 11 letters, fits at 5), so
-         * turning only changes the letters, never the type (2.0.2) */
-        if (!lab_browse_tag(Q.cur, snd, b, sizeof b)) pl_strncpy(b, "UNSAVED", sizeof b);
-        g_caps(b, 12, off + 84, 3, C_PAPER);
-        {                                              /* what it is for, and where it comes from */
-            const int role = lab_role(&KIT(Q.cur, snd));
-            if (role >= 0) {
-                const int w = g_caps_w(lab_role_name(role), 3);
-                g_fill(GW - 18 - w, off + 80, w + 8, 21, C_PAPER);
-                g_caps(lab_role_name(role), GW - 14 - w, off + 84, 3, C_INK);
-            }
-            lab_source(&KIT(Q.cur, snd), b, sizeof b);
-            upcase(b);
-            g_caps(b, 12, off + 158, 2, C_PAPER);
-        }
-        pl_strncpy(b, KIT(Q.cur, snd).name, sizeof b);
-        upcase(b);
-        if (g_caps_w(b, 5) <= GW - 24) g_caps(b, 12, off + 106, 5, C_PAPER);
-        else fit_value(b, 12, off + 106, off + 112, GW - 24, 5, C_PAPER);
-        g_text("Turn PRESETS to browse", 12, off + 214, C_PAPER);
     }
     g_noclip();
 }
@@ -1067,7 +1023,7 @@ static void draw_help(void)
 
 
 static const char *const *const ICONS[NPAGES] = {IC_VOL, IC_CHN, IC_PIT, IC_FLT, IC_ENV, IC_FLT, IC_ENV, IC_SYN, IC_RND, IC_FX, IC_FX, IC_FX, IC_MIX,
-                                                 IC_PAT, IC_SNG, IC_LIB, IC_CHN, IC_LFO, IC_LFO};
+                                                 IC_PAT, IC_SNG, IC_LIB, IC_CHN, IC_LFO, IC_LFO, IC_MIX};
 
 static int g_cw = 44;
 
@@ -1087,7 +1043,7 @@ uint32_t ui_touch_keys(int x, int y)
 {
     int cw = rail_page() ? 44 : 55, c, r;
     if (U.help || U.nav || y < GY || y >= GY + 4 * CHT + 3 * GP) return 0;
-    if (U.page == PG_MIX || U.page == PG_SETUP || U.page == PG_SYNTH || U.page == PG_SONG) return 0;
+    if (U.page == PG_MIX || U.page == PG_SETUP || U.page == PG_SYNTH || U.page == PG_SONG || U.page == PG_SCOPE) return 0;
     if (IS_ENV_PAGE(U.page) && x < RAIL_X - GP / 2 && !ui_keys() && !ui_fx_held()) return 0;
     if ((U.page == PG_DELAY || U.page == PG_VERB) && x < RAIL_X - GP / 2) return 0;   /* (knob rows: only the rail) */
     r = (y - GY + GP / 2) / (CHT + GP); if (r > 3) r = 3;
@@ -1110,9 +1066,12 @@ static int pip_count(int p, int *at)
     switch (p) {
     case PG_FX: case PG_DELAY: case PG_VERB: *at = U.page - PG_FX; return 3;
     case PG_LFO: case PG_LFO2: *at = ui_lfo_set(); return 4;
-    case PG_STEP: case PG_MIX: case PG_PATTERN: *at = 0; return 2;
+    case PG_STEP: case PG_PATTERN: *at = 0; return 2;
+    case PG_MIX: *at = 0; return 3;
+    case PG_SCOPE: *at = 2; return 3;
     case PG_FILTER: case PG_ADSR: case PG_FILTER2: case PG_ENV2: *at = U.page - PG_FILTER; return 4;
-    case PG_TRACK: case PG_SETUP: case PG_SONG: *at = 1; return 2;
+    case PG_TRACK: case PG_SONG: *at = 1; return 2;
+    case PG_SETUP: *at = 1; return 3;
     case PG_SYNTH: {
         int n = lab_ncols(Q.cur, CH[Q.cur].last.snd & 3);
         *at = pl_mini(U.sub, n - 1);
@@ -1760,9 +1719,10 @@ static void lfo_scope(int n, int x, int y, int w, int h, int fg)
     const lfo_t *l = &S.lfo[n];
     float pos = seq_pos_now(), rs = (float)LFO_RATE[l->rate % NLRATE], span, start, d = (float)l->dep / 100.0f;
     int i, py = 0, mid = y + h / 2, amp = h / 2 - 3;
+    if (pos >= 0.0f) pos = pl_clampf(pos - (float)seq_lfo_zero(n), 0.0f, 1.0e9f);   /* (from its last unmute) */
     span = l->shape == LS_SH || l->shape == LS_DRIFT ? 4.0f : 1.0f;     /* cycles in view */
     if (l->shape == LS_HIT) { rs = 1.0f; span = 8.0f; }                 /* per hit: a step each */
-    start = pos < 0.0f ? 0.0f : pl_floorf(pos / rs / span) * span;
+    start = seq_pos_now() < 0.0f ? 0.0f : pl_floorf(pos / rs / span) * span;
     for (i = x + 2; i < x + w - 2; i += 3) g_pixel(i, mid, fg);
     for (i = 0; i < w - 4; i++) {
         float ph = start + (float)i / (float)(w - 5) * span;
@@ -1774,7 +1734,7 @@ static void lfo_scope(int n, int x, int y, int w, int h, int fg)
         if (i) g_line(x + 1 + i, py, x + 2 + i, v, fg); else g_pixel(x + 2, v, fg);
         py = v;
     }
-    if (pos >= 0.0f) {
+    if (seq_pos_now() >= 0.0f) {
         float f = (pos / rs - start) / span;
         int px = x + 2 + (int)(pl_clampf(f, 0.0f, 1.0f) * (float)(w - 5));
         int v = mid - (int)(lfo_wave(n, pos) * d * (float)amp + (d < 0 ? -0.5f : 0.5f));
@@ -1870,13 +1830,100 @@ static void draw_knob_rows(const char *const info[4], int meters)
 }
 
 /* ---- an engine's picture: its level over time (DECAY's law, Hortator's: 5 ms .. 4 s), its name, its knobs */
+/* the spectrum behind the filter curve and the waveform: what the shown sound's voice puts out (after its
+ * filters), 20 Hz to 20 kHz, 60 dB of it. A 1024 point transform (43 Hz a bin, so the lowest notes are broad),
+ * done as 512 complex ones: the even samples real, the odd imaginary. In 16 bit, halved each stage: the pool
+ * has no room for floats */
+#define SP_N 1024
+#define SP_M (SP_N / 2)
+#define SP_OCT 9.966f                                /* log2(20000 / 20): the frequency axis */
+static int16_t sp_re[SP_M] PL_POOL, sp_im[SP_M] PL_POOL;
+static uint8_t sp_h[120] PL_POOL;                    /* each drawn column's height now: up at once, down slowly */
+static int16_t sp_q(float v) { return (int16_t)pl_clampf(v, -32767.0f, 32767.0f); }
+
+static int16_t sp_level(float re, float im) { return (int16_t)(3.0103f * pl_log2f(pl_maxf(re * re + im * im, 1.0f)) * 64.0f); }
+
+static void spectrum_fft(void)
+{
+    const int head = eng_scope_head() + ENG_SCOPE_N - SP_N;
+    int i, j, len;
+    for (i = 0; i < SP_N; i++) {                     /* the newest samples, Hann windowed */
+        const float hann = 0.5f - 0.5f * pl_fsin01((float)i / (float)SP_N + 0.25f);
+        const int16_t v = sp_q((float)eng_scope_at(head + i) * hann * (U.page == PG_SCOPE ? 1.0f : 4.0f));
+        /* (a voice's full is about 8000; the final mix goes well over it: 12 dB of room, or it clips and smears) */
+        if (i & 1) sp_im[i >> 1] = v; else sp_re[i >> 1] = v;
+    }
+    for (i = 1, j = 0; i < SP_M; i++) {              /* bit-reversed order */
+        int bit = SP_M >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j |= bit;
+        if (i < j) {
+            int16_t t = sp_re[i]; sp_re[i] = sp_re[j]; sp_re[j] = t;
+            t = sp_im[i]; sp_im[i] = sp_im[j]; sp_im[j] = t;
+        }
+    }
+    for (len = 2; len <= SP_M; len <<= 1)
+        for (j = 0; j < len / 2; j++) {
+            const float wi = -pl_fsin01((float)j / (float)len), wr = pl_fsin01((float)j / (float)len + 0.25f);
+            for (i = j; i < SP_M; i += len) {
+                const int k = i + len / 2;
+                const float re = sp_re[k] * wr - sp_im[k] * wi, im = sp_re[k] * wi + sp_im[k] * wr;
+                const float ar = (float)sp_re[i], ai = (float)sp_im[i];
+                sp_re[k] = sp_q(0.5f * (ar - re)); sp_im[k] = sp_q(0.5f * (ai - im));
+                sp_re[i] = sp_q(0.5f * (ar + re)); sp_im[i] = sp_q(0.5f * (ai + im));
+            }
+        }
+    /* the two halves apart again, two bins at a time (k and M - k), leaving each one's level in sp_re: dB, Q6 */
+    sp_re[0] = sp_level((float)sp_re[0] + (float)sp_im[0], 0.0f);
+    for (i = 1; i <= SP_M / 2; i++) {
+        const int k = SP_M - i;
+        const float ar = (float)sp_re[i], br = (float)sp_re[k], ai = (float)sp_im[i], bi = (float)sp_im[k];
+        const float er = 0.5f * (ar + br), ei = 0.5f * (ai - bi), orr = 0.5f * (ai + bi), oi = -0.5f * (ar - br);
+        const float wr = pl_fsin01((float)i / (float)SP_N + 0.25f), wi = -pl_fsin01((float)i / (float)SP_N);
+        const float tr = orr * wr - oi * wi, ti = orr * wi + oi * wr;
+        sp_re[i] = sp_level(er + tr, ei + ti);
+        sp_re[k] = sp_level(er - tr, ei - ti);
+    }
+}
+
+/* the level of the band from x to x + 2 of `cols` across 20 Hz .. 20 kHz, dB under a full-scale sine */
+static float sp_db(int x, int cols)
+{
+    const float hz_bin = eng_sr() / (float)SP_N;
+    const float b0 = 20.0f * pl_exp2f(SP_OCT * (float)x / (float)cols) / hz_bin;
+    const float b1 = 20.0f * pl_exp2f(SP_OCT * (float)(x + 2) / (float)cols) / hz_bin;
+    float lv = 0.0f;
+    int n = (int)b0;
+    if (b1 < (float)(SP_M - 1)) {
+        if ((int)b1 == n) lv = (float)sp_re[n] + (float)(sp_re[n + 1] - sp_re[n]) * (b0 - (float)n);   /* between two */
+        else for (; n <= (int)b1; n++) lv = pl_maxf(lv, (float)sp_re[n]);
+    }
+    /* 0 dB comes out as 84 (the final mix is taken 12 dB lower) */
+    return lv / 64.0f - (U.page == PG_SCOPE ? 72.0f : 84.0f);
+}
+static float sp_col(int x, int cols) { return pl_clampf((sp_db(x, cols) + 60.0f) / 60.0f, 0.0f, 1.0f); }   /* 60 dB shown */
+
+static void draw_spectrum(int bx, int by, int bw, int bh)
+{
+    const int cols = bw - 4, hmax = bh - 16, floor_y = by + bh - 12;
+    const int fall = 1 + (int)(U.dt * 90.0f);
+    int x, y;
+    spectrum_fft();
+    for (x = 0; x < cols && x < 240; x += 2) {       /* every other column is drawn */
+        const int h = (int)(sp_col(x, cols) * (float)hmax);
+        sp_h[x / 2] = (uint8_t)pl_maxi(h, sp_h[x / 2] - fall);
+        for (y = floor_y - sp_h[x / 2]; y < floor_y; y += 2) g_pixel(bx + 2 + x, y, C_INK);
+    }
+}
+
 /* the shown sound's voice, live: two periods or so from a rising crossing, so a steady note stands still */
 static void draw_scope(int bx, int by, int bw, int bh)
 {
     const int head = eng_scope_head(), mid = by + bh / 2, hh = bh / 2 - 5, wide = bw - 4;
-    int i, x, peak = 0, low = 0, n = 0, first = 0, last = 0, w = 400, from, ylast = mid;
+    int i, x, peak = 0, low = 0, n = 0, first = 0, last = 0, w = 800, from, ylast = mid;
     g_rect(bx, by, bw, bh, C_INK);
     g_notch(bx, by, bw, 8, C_INK);
+    draw_spectrum(bx, by, bw, bh);
     for (x = bx + 4; x < bx + bw - 4; x += 6) g_pixel(x, mid, C_INK);
     for (i = 0; i < ENG_SCOPE_N; i++) { const int v = eng_scope_at(head + i); if (v > peak) peak = v; if (-v > peak) peak = -v; }
     for (i = 0; i < ENG_SCOPE_N; i++) {                 /* rising crossings (i: from the oldest) */
@@ -1884,7 +1931,7 @@ static void draw_scope(int bx, int by, int bw, int bh)
         if (v < -peak / 6) low = 1;
         else if (low && v > peak / 6) { low = 0; if (!n++) first = i; last = i; }
     }
-    if (n > 1) w = pl_clampi(2 * (last - first) / (n - 1), 90, 700);
+    if (n > 1) w = pl_clampi(2 * (last - first) / (n - 1), 180, 900);
     from = ENG_SCOPE_N - w;
     for (i = from, low = 0; i > 0; i--) {               /* back to the crossing before */
         const int v = eng_scope_at(head + i);
@@ -1897,11 +1944,14 @@ static void draw_scope(int bx, int by, int bw, int bh)
         int lo = 32767, hi = -32768, y0, y1;
         for (i = a; i <= b && i < ENG_SCOPE_N; i++) { const int v = eng_scope_at(head + i); if (v < lo) lo = v; if (v > hi) hi = v; }
         if (hi < lo) lo = hi = 0;
+        /* the audio writes on while this draws, over samples the peak was taken from: stay in the box */
+        lo = pl_clampi(lo, -peak, peak); hi = pl_clampi(hi, -peak, peak);
         y0 = mid - hi * hh / peak;
         y1 = mid - lo * hh / peak;
         if (x) { if (ylast < y0) y0 = ylast; else if (ylast > y1) y1 = ylast; }
+        g_fill(bx + 2 + x, y0 - 2, 1, y1 - y0 + 6, C_PAPER);   /* (clear of the spectrum) */
         g_fill(bx + 2 + x, y0, 1, y1 - y0 + 2, C_INK);
-        ylast = mid - (eng_scope_at(head + (b < ENG_SCOPE_N ? b : ENG_SCOPE_N - 1))) * hh / peak;
+        ylast = mid - pl_clampi(eng_scope_at(head + (b < ENG_SCOPE_N ? b : ENG_SCOPE_N - 1)), -peak, peak) * hh / peak;
     }
 }
 static void draw_knob_cells(void)                   /* four knobs, one cell each, along the bottom of the grid */
@@ -1917,6 +1967,7 @@ static void draw_knob_cells(void)                   /* four knobs, one cell each
         const char *val;
         cell_xy(12 + i, &cx, &cy);
         g_rect(cx, cy, CW, CHT, C_INK);
+        g_notch(cx, cy, CW, 8, C_INK);             /* (as the step cells) */
         if (k[i].empty) continue;
         pl_strncpy(lab, k[i].label, sizeof lab);
         val = k[i].value;
@@ -1942,10 +1993,11 @@ static void draw_knob_cells(void)                   /* four knobs, one cell each
             if (bw > 0) g_fill(cx + 3, cy + CHT - 7, bw, 3, C_INK);
         }
         if (k[i].locked) g_fill(cx + 1, cy + 1, CW - 2, CHT - 2, C_XOR);
+        if (k[i].locked) g_notch(cx, cy, CW, 8, -1);   /* (the fill keeps the cut) */
     }
 }
 
-/* ---- FILTER: the response from 30 Hz to 16 kHz, +-dB; where the envelope takes it, dotted */
+/* ---- FILTER: the response from 20 Hz to 20 kHz, +-dB; where the envelope takes it, dotted */
 /* the response drawn, in dB at f. type: low, band, high, bell, comb, the vowels U O A E I, lpg, shelves, off */
 static float filter_db(int type, float f, float hz, float res)
 {
@@ -1983,7 +2035,7 @@ static void filter_curve(const envview_t *v, float hz, int bx, int by, int bw, i
 {
     int x, last = 0;
     for (x = 0; x < bw - 4; x++) {
-        const float f = 30.0f * pl_exp2f(9.06f * (float)x / (float)(bw - 5));
+        const float f = 20.0f * pl_exp2f(SP_OCT * (float)x / (float)(bw - 5));
         const float db = filter_db(v->type, f, hz, v->res);
         const int y = by + 4 + (int)((24.0f - pl_clampf(db, -36.0f, 24.0f)) * (float)(bh - 16) / 60.0f);
         if (dotted) { if (x % 4 == 0) g_pixel(bx + 2 + x, y, C_INK); }
@@ -2019,6 +2071,32 @@ static int env_now(const envview_t *v, float gate, float *at, float *level)
     return 1;
 }
 
+/* where the cutoff is now: while a note sounds, where the envelope takes it */
+static float cutoff_now(const envview_t *v, int len)
+{
+    float at, level;
+    if (v->type != 13 && (v->oct != 0.0f || v->type == 10) && env_now(v, len_steps(len) * 15.0f / (float)(S.bpm ? S.bpm : 120), &at, &level))
+        return pl_clampf(v->hz * pl_exp2f(v->oct * level - (v->type == 10 ? 7.0f * (1.0f - level) : 0.0f)), 30.0f, 16000.0f);
+    return v->hz;
+}
+
+/* the other filter's curve: thin and dashed, with room cleared round it so it reads over the spectrum */
+static void filter_ghost(const envview_t *v, float hz, int bx, int by, int bw, int bh)
+{
+    int x, last = 0;
+    for (x = 0; x < bw - 4; x++) {
+        const float f = 20.0f * pl_exp2f(SP_OCT * (float)x / (float)(bw - 5));
+        const float db = filter_db(v->type, f, hz, v->res);
+        const int y = by + 4 + (int)((24.0f - pl_clampf(db, -36.0f, 24.0f)) * (float)(bh - 16) / 60.0f);
+        if (x && x % 7 < 4) {
+            g_line(bx + 1 + x, last - 1, bx + 2 + x, y - 1, C_PAPER);
+            g_line(bx + 1 + x, last + 1, bx + 2 + x, y + 1, C_PAPER);
+            g_line(bx + 1 + x, last, bx + 2 + x, y, C_INK);
+        }
+        last = y;
+    }
+}
+
 static void draw_filter_page(void)
 {
     sound_t s;
@@ -2030,24 +2108,28 @@ static void draw_filter_page(void)
     if (U.page == PG_FILTER2) env_view2(&s, &v); else env_view(&s, &v);
     g_rect(bx, by, bw, bh, C_INK);
     g_notch(bx, by, bw, 8, C_INK);
+    draw_spectrum(bx, by, bw, bh);
     for (i = 0; i < 3; i++) {                          /* 100, 1k, 10k */
         static const char *const N[3] = {"100", "1K", "10K"};
         static const float F[3] = {100.0f, 1000.0f, 10000.0f};
-        const int x = bx + 2 + (int)(pl_log2f(F[i] / 30.0f) / 9.06f * (float)(bw - 5));
+        const int x = bx + 2 + (int)(pl_log2f(F[i] / 20.0f) / SP_OCT * (float)(bw - 5));
         int y;
         for (y = by + 14; y < by + bh - 12; y += 4) g_pixel(x, y, C_INK);
         g_caps_c(N[i], x, by + bh - 9, 1, C_INK);
     }
+    {   /* the other filter, when it is on: both at a glance */
+        envview_t o;
+        if (U.page == PG_FILTER2) env_view(&s, &o); else env_view2(&s, &o);
+        if (o.type != 13) {
+            filter_ghost(&o, cutoff_now(&o, len), bx, by, bw, bh);
+        }
+    }
     if (v.type != 13 && v.oct != 0.0f)
         filter_curve(&v, pl_clampf(v.hz * pl_exp2f(v.oct), 30.0f, 16000.0f), bx, by, bw, bh, 1);
-    {   /* while a note sounds, the curve goes where the envelope takes the cutoff */
-        float at, level, hz = v.hz;
-        if (v.type != 13 && (v.oct != 0.0f || v.type == 10) && env_now(&v, len_steps(len) * 15.0f / (float)(S.bpm ? S.bpm : 120), &at, &level))
-            hz = pl_clampf(hz * pl_exp2f(v.oct * level - (v.type == 10 ? 7.0f * (1.0f - level) : 0.0f)), 30.0f, 16000.0f);
-        filter_curve(&v, hz, bx, by, bw, bh, 0);
-    }
+    filter_curve(&v, cutoff_now(&v, len), bx, by, bw, bh, 0);
     env_text(&s, U.page == PG_FILTER2 ? EV_TYPE2 : EV_TYPE, b, sizeof b);
     upcase(b);
+    g_fill(bx + 3, by + 3, g_caps_w(b, 2) + 4, 18, C_PAPER);   /* (clear of the spectrum) */
     g_caps(b, bx + 5, by + 5, 2, C_INK);
     if (U.page == PG_FILTER2 && !lab_synth(s.p) && !lab_lxr(s.p) && !lab_engine(s.p))   /* a drum's: on its noise only */
         g_caps_r("NOISE", bx + bw - 12, by + 5, 1, C_INK);
@@ -2128,13 +2210,13 @@ static void draw_synth(void)                         /* the voice live, its name
  * a hit flashes it, a muted one is crossed. */
 static void draw_parts(int y, int tall, int tab_on)
 {
-    int k, sel = U.page == PG_MIX ? ui_mix_sel() - LFO_DRUM : ui_on_lfo() ? LFO_OF(ui_lfo_sel()) - LFO_DRUM
+    int k, sel = IS_SEL_PAGE(U.page) ? ui_mix_sel() - LFO_DRUM : ui_on_lfo() ? LFO_OF(ui_lfo_sel()) - LFO_DRUM
                  : Q.cur == TRK_PERC ? cur_lane() - TRK_PERC : -1;
     const int fg = tab_on ? C_PAPER : C_INK, bg = tab_on ? C_INK : C_PAPER;
     for (k = 0; k < 4; k++) {
         const int x = RAIL_X + RAIL_W - PART_W, py = y + 1 + k * (tall - 2) / 4, h = (tall - 2) / 4;
         char L[2] = {PART_LETTERS[k], 0};
-        const int on = sel == k || (U.page == PG_MIX ? ui_mix_sel() == TRK_PERC + 1 : !ui_on_lfo() && all_drums());
+        const int on = sel == k || (IS_SEL_PAGE(U.page) ? ui_mix_sel() == TRK_PERC + 1 : !ui_on_lfo() && all_drums());
         g_rect(x, py, PART_W - 1, h + 1, fg);
         if (on) g_fill(x, py, PART_W - 1, h + 1, fg);
         g_caps_c(L, x + (PART_W - 1) / 2, py + (h + 1 - 5) / 2, 1, on ? bg : fg);
@@ -2151,7 +2233,7 @@ static void draw_rail(void)
     int i;
     watch_hits();                                     /* (also where no step grid is drawn: MIX) */
     for (i = 0; i < NTRK; i++) {
-        int y = row_y(i), cur = U.page == PG_MIX ? ui_mix_sel() == i + 1 : i == Q.cur && (i != TRK_PERC || Q.drums_all);
+        int y = row_y(i), cur = IS_SEL_PAGE(U.page) ? ui_mix_sel() == i + 1 : i == Q.cur && (i != TRK_PERC || Q.drums_all);
         int fg = cur ? C_PAPER : C_INK, cx = RAIL_X + (i == TRK_PERC ? (RAIL_W - PART_W) / 2 : RAIL_W / 2);
         char L[2] = {TRK[i], 0};
         if (cur) g_fill(RAIL_X, y, RAIL_W, CHT, C_INK); else g_rect(RAIL_X, y, RAIL_W, CHT, C_INK);
@@ -2359,9 +2441,21 @@ static void draw_band_content(int kind, int y)
                 break;
             }
             g_text(U.load_txt[0] ? U.load_txt : "DSP", BAND_X, y + 2, C_INK);
-            if (late || fl) g_fmt(b, sizeof b, "Dropouts %d (flash %d)", (int)late, (int)fl);
-            else pl_strncpy(b, "tap B S M D: its mix", sizeof b);
-            g_text(b, BAND_X, y + 18, C_INK);
+            {   /* the two cores, each its own share of a buffer's time */
+                int n;
+                for (n = 0; n < 2; n++) {
+                    const int by = y + 18 + n * 8, w = 96;
+                    g_caps(n ? "2" : "1", BAND_X, by, 1, C_INK);
+                    g_rect(BAND_X + 8, by - 1, w, 7, C_INK);
+                    g_fill(BAND_X + 10, by + 1, (int)(pl_clampf(U.core_load[n], 0.0f, 1.0f) * (float)(w - 4) + 0.5f), 3, C_INK);
+                    g_fmt(b, sizeof b, "%d%%", (int)(U.core_load[n] * 100.0f + 0.5f));
+                    g_caps(b, BAND_X + 8 + w + 4, by, 1, C_INK);
+                }
+            }
+            if (late || fl) {                          /* dropouts, and those after a flash write */
+                g_fmt(b, sizeof b, "LOST %d/%d", (int)late, (int)fl);
+                g_caps(b, BAND_X + 140, y + 18, 1, C_INK);
+            }
         } else if (U.page == PG_DELAY || U.page == PG_VERB) {   /* whose send KNOB 4 is */
             kslot_t k[4];
             char cap[48];
@@ -2427,7 +2521,7 @@ static void draw_band(int kind)
 static void draw_nav(void)
 {
     static const char *const SHORT[NPAGES] = {"STEP", "TRACKS", "PITCH", "FILTER", "ENV 1", "FILTER 2", "ENV 2", "SYNTH", "RANDOM", "FX", "DELAY", "REVERB",
-                                              "MIX", "PATTERN", "SONG", "LIBRARY", "SETUP", "LFO 1", "LFO 2"};
+                                              "MIX", "PATTERN", "SONG", "LIBRARY", "SETUP", "LFO 1", "LFO 2", "SCOPE"};
     char b[12];
     int i;
     for (i = 0; i < 16; i++) {
@@ -2453,16 +2547,104 @@ static void draw_nav(void)
 
 /* ------------------------------------------------------------ the frame */
 
+/* GLO's third page: the final mix as a spectrum or a goniometer. The goniometer's trail lives in the screen itself:
+ * what is there stays and fades, and only the new part is drawn (no memory of its own) */
+#define SC_Y0 GY
+#define SC_Y1 GH
+static uint8_t sc_live, sc_row;                      /* 1 + the view whose picture is on the screen; its rows drawn */
+static int sc_keep(void)                             /* (the spectrum is drawn whole each frame) */
+{
+    return U.page == PG_SCOPE && !U.help && !U.nav && ui_scope_view() != SV_SPECTRUM && sc_live == ui_scope_view() + 1;
+}
+
+static void draw_goniometer(void)
+{
+    const int head = eng_scope_head(), cx = GW / 2, cy = (SC_Y0 + SC_Y1) / 2, h = (SC_Y1 - SC_Y0) / 2 - 4;
+    int i, y, peak = 600, px = 0, py = 0;            /* (silence is not blown up) */
+    for (y = SC_Y0; y < SC_Y1; y++) {                /* the old trace fades: half each frame */
+        const uint8_t m = (y + sc_row) & 1 ? 0xAA : 0x55;
+        for (i = 0; i < GSTRIDE; i++) g_fb[y * GSTRIDE + i] &= m;
+    }
+    sc_row++;
+    for (i = 0; i < ENG_SCOPE_N; i++) { const int v = eng_scope_at(i); if (v > peak) peak = v; if (-v > peak) peak = -v; }
+    for (i = 0; i < ENG_SCOPE_N; i += 2) {           /* mid up, side across: mono stands upright, */
+                                                      /* left only leans to L, out of phase lies flat */
+        const int l = eng_scope_at(head + i), r = eng_scope_at(head + i + 1);
+        const int x = cx + (r - l) * h / (2 * peak), yy = cy - (l + r) * h / (2 * peak);
+        if (i) g_line(px, py, x, yy, C_INK);
+        px = x; py = yy;
+    }
+    for (i = 8; i <= h; i += 6) {                    /* where the left and the right channel alone lie */
+        g_pixel(cx - i, cy - i, C_INK); g_pixel(cx + i, cy - i, C_INK);
+        g_pixel(cx - i, cy + i, C_INK); g_pixel(cx + i, cy + i, C_INK);
+    }
+    g_text("L", cx - h - 12, cy - h, C_INK);
+    g_text("R", cx + h + 4, cy - h, C_INK);
+}
+
+/* the final mix as a studio meter shows it: a line over log frequency; about a sixth of an octave smoothed; 4.5 dB
+ * an octave of tilt about 1 kHz, so a balanced mix reads about level; up in ~30 ms, down in ~300 ms. 60 dB, a grid
+ * line every 12, dotted lines filled in under the curve */
+#define SM_N (GW / 2)                                /* a point every 2 px */
+static void draw_master_spectrum(void)
+{
+    static const char *const HZ[3] = {"100", "1K", "10K"};
+    static const float OCT[3] = {2.3219f, 5.6439f, 8.9658f};   /* log2(f / 20) */
+    const int floor_y = SC_Y1 - 2, hmax = floor_y - SC_Y0 - 30;   /* (room on top: the labels, and air) */
+    const float up = 1.0f - pl_exp2f(-U.dt / (0.030f * 0.6931f)), down = 1.0f - pl_exp2f(-U.dt / (0.300f * 0.6931f));
+    float raw[SM_N];
+    int i, x, y, px = 0, py = 0;
+    spectrum_fft();
+    for (i = 0; i < SM_N; i++) {
+        const float oct = SP_OCT * (float)(2 * i) / (float)GW;
+        const float db = sp_db(2 * i, GW);
+        raw[i] = db > -70.0f ? db + 4.5f * (oct - OCT[1]) : -80.0f;   /* (nothing there: the tilt must not lift it) */
+    }
+    for (i = 0; i < 4; i++) {
+        y = floor_y - hmax * (4 - i) / 5;
+        for (x = 0; x < GW; x += 6) g_pixel(x, y, C_INK);
+    }
+    for (i = 0; i < 3; i++) {
+        x = (int)((float)GW * OCT[i] / SP_OCT);
+        for (y = SC_Y0; y < floor_y; y += 6) g_pixel(x, y, C_INK);
+        g_text(HZ[i], i == 2 ? x - g_text_w(HZ[i]) - 2 : x + 3, SC_Y0 + 2, C_INK);
+    }
+    for (i = 0; i < SM_N; i++) {
+        const float a = raw[i > 0 ? i - 1 : i], b = raw[i < SM_N - 1 ? i + 1 : i];
+        const int to = (int)(pl_clampf((0.25f * (a + 2.0f * raw[i] + b) + 60.0f) / 60.0f, 0.0f, 1.0f) * (float)hmax);
+        int h = sp_h[i], step = (int)((float)(to - h) * (to > h ? up : down));
+        if (!step && to != h) step = to > h ? 1 : -1;
+        h += step;
+        sp_h[i] = (uint8_t)h;
+        y = floor_y - h;
+        for (x = y + 3; x < floor_y; x += 2) g_pixel(2 * i, x, C_INK);   /* the lines under it, down to the floor */
+        if (i) { g_line(px, py, 2 * i, y, C_INK); g_line(px, py + 1, 2 * i, y + 1, C_INK); }
+        px = 2 * i; py = y;
+    }
+}
+
+static void draw_scope_page(void)
+{
+    const int view = ui_scope_view();
+    if (view == SV_SPECTRUM) {
+        draw_master_spectrum();
+    } else draw_goniometer();
+}
+
 void ui_draw(void)
 {
     fx_clocks_run();
-    eng_set_scope(U.page == PG_SYNTH && !U.help && !U.nav ? cur_lane() : -1);
+    eng_set_scope(U.help || U.nav ? -1 : U.page == PG_SCOPE ? (ui_scope_view() == SV_GONIO ? ENG_SCOPE_LR : ENG_SCOPE_MIX)
+                  : U.page == PG_SYNTH || U.page == PG_FILTER || U.page == PG_FILTER2 ? cur_lane() : -1);
     static const char *const SETUP_INFO[4] = {"Screen colours", "Stems, grid or drum pads", "Key lights", "Midi In, PO, Volca"};
     static const char *const SETUP_INFO_N[4] = {"Screen colours", "Stems, grid or drum pads", "Key lights", "Pads play B S M D"};
     char t[24];
     g_noclip();
-    if (U.help) { draw_help(); return; }
-    g_clear(C_PAPER);
+    if (U.help) { sc_live = 0; draw_help(); return; }
+    if (sc_keep()) {                                 /* (its picture stays: clear only above and below) */
+        g_fill(0, 0, GW, SC_Y0, C_PAPER);
+    } else { g_clear(C_PAPER); sc_row = 0; }
+    sc_live = 0;
     zone_on = 1;
     if (U.nav) {
         g_cw = 55;
@@ -2478,6 +2660,16 @@ void ui_draw(void)
     g_cw = rail_page() ? 44 : 55;
     page_title(t, sizeof t);
     draw_top(t, 1);
+    if (U.page == PG_SCOPE) {                        /* the whole screen: no rail; a message has the band, as anywhere */
+        int i, any = 0;
+        draw_scope_page();
+        if (U.toast_on) { draw_band(BD_TOAST); draw_corner(); }
+        for (i = 0; i < NFX; i++) any |= Q.fx_live[i];
+        if (any) draw_fx_layer();
+        draw_overlay();
+        if (!any && !hdr_kind() && U.overlay != OV_ASK && U.hold_kind != 1) sc_live = (uint8_t)(ui_scope_view() + 1);
+        return;
+    }
     switch (U.page) {
     case PG_FX: draw_fx_grid(); break;
     case PG_DELAY: case PG_VERB: {

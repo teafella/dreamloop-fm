@@ -38,7 +38,7 @@ int plat_flash_erase(int s)
     if (s < 0 || s >= NSEC) return -1;
     memset(flash[s], 0xFF, 4096);
     erases++;
-    if (Q.playing) play_erases++;
+    if (Q.playing && Q.brk != BRK_FLASH) play_erases++;
     return 0;
 }
 int plat_flash_prog(int s, uint32_t off, const void *src, uint32_t n)
@@ -55,6 +55,9 @@ int plat_flash_prog_rt(int s, uint32_t off, const void *src, uint32_t n)
     rt_writes++;
     return plat_flash_prog(s, off, src, n);
 }
+uint32_t plat_ticks(void) { return 0; }
+static int sim_run(void (*fn)(uint32_t), uint32_t arg) { fn(arg); return 1; }
+static int sim_wait(void) { return 0; }
 void plat_uboot(void) { printf("[uboot requested]\n"); }
 const char *plat_version(void) { return "PLAYLOOP FM 2.1.1 (SIM)"; }
 void plat_set_palette(int idx, int inv) { palette = idx; invert = inv; }
@@ -499,7 +502,8 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(cmd, "allroles")) {     /* hold ARP in every style, N times each: sounds by role, from everywhere */
             const int was = SET.rnd_style, reps = atoi(a);
-            int st, rr, t, bad = 0, eng = 0;
+            int st, rr, t, bad = 0, eng = 0, stretched = 0;
+            int lens[13] = {0};
             for (st = 0; st < NSTYLES; st++) {
                 SET.rnd_style = (uint8_t)st;
                 for (rr = 0; rr < reps; rr++) {
@@ -509,16 +513,31 @@ int main(int argc, char **argv)
                     for (t = 0; t < NLANE; t++) rnd_track((TRK_PERC + t) % NLANE);
                     for (t = 0; t < NLANE; t++) {
                         const sound_t *v = &KIT(lane_trk(t), lane_snd(t));
-                        bad += lab_role(v) != (t >= TRK_PERC ? t - TRK_PERC : ROLE_BASS + t);
+                        bad += lab_role(v) != (t >= TRK_PERC ? t - TRK_PERC : ROLE_BASS + t) &&
+                               !(t == 2 && lab_role(v) == ROLE_PERC);   /* (M: a perc too) */
                         eng += lab_engine(v->p);
+                        if (t < TRK_PERC) {      /* the gates: a drum on B S M is never stretched; the rest, a spread */
+                            const step_t *x = S.pat[Q.cur_slot].t[t].s;
+                            const int role = lab_role(v);
+                            int s;
+                            for (s = 0; s < STEPS; s++) if (x[s].on) {
+                                if (role >= 0 && role <= ROLE_PERC) stretched += x[s].len > 6;
+                                if (lab_engine(v->p) || lab_lxr(v->p)) lens[x[s].len <= 12 ? x[s].len : 12]++;
+                            }
+                        }
                     }
                 }
             }
             SET.rnd_style = (uint8_t)was;
             printf("allroles: %d styles, wrong role %d, engines %s\n", NSTYLES, bad, eng ? "yes" : "none");
+            {
+                int g, used = 0;
+                for (g = 1; g <= 12; g++) used += lens[g] > 0;
+                printf("gates: stretched drums %d, engine gate lengths used %d\n", stretched, used);
+            }
         }
         else if (!strcmp(cmd, "rolecheck")) {    /* every preset has a role; ENV's rolls stay in it, from everywhere */
-            int i, rr, t, bad = 0, none = 0, src[8] = {0};
+            int i, rr, t, bad = 0, none = 0, src[8] = {0}, mperc = 0;
             for (i = 0; i < LAB_NF; i++) { sound_t v = lab_factory(i); none += lab_role(&v) < 0; }
             for (i = 0; i < lxr_preset_count(); i++) { sound_t v = lab_factory(0); lxr_preset_name(i, v.name, NAME_N); v.p[0] = PL_LXR; none += lab_role(&v) < 0; }
             for (rr = 0; rr < 200; rr++)
@@ -526,15 +545,25 @@ int main(int argc, char **argv)
                     char from[32];
                     const int trk = lane_trk(t), k = lane_snd(t), want = t >= TRK_PERC ? t - TRK_PERC : ROLE_BASS + t;
                     lab_roll(trk, k);
-                    bad += lab_role(&KIT(trk, k)) != want;
+                    bad += lab_role(&KIT(trk, k)) != want && !(t == 2 && lab_role(&KIT(trk, k)) == ROLE_PERC);
+                    if (t == 2) mperc += lab_role(&KIT(trk, k)) == ROLE_PERC;
                     lab_source(&KIT(trk, k), from, sizeof from);
                     src[from[0] == 'C' ? 0 : from[0] == 'L' ? 1 : 2]++;
                 }
             printf("rolecheck: no role %d, wrong role %d, classic %s, engines %s\n", none, bad,
                    src[0] ? "yes" : "none", src[2] ? "yes" : "none");
             printf("rolecheck lxr: %d\n", src[1]);
+            printf("rolecheck M perc: %s\n", mperc > 50 && mperc < 150 ? "about half" : "OFF");
         }
         else if (!strcmp(cmd, "rtbusy")) rt_busy = atoi(a);
+        else if (!strcmp(cmd, "core2")) eng_set_worker(atoi(a) ? sim_run : 0, sim_wait);   /* a second core, in turn */
+        else if (!strcmp(cmd, "cores")) eng_note_cores((float)atoi(a) / 100.0f, 1.0f);   /* the meter's bars: core 1 */
+        else if (!strcmp(cmd, "lfozero")) {   /* the step each LFO counts from: all, B S M D, the four drums */
+            int k;
+            printf("lfozero tick %u:", (unsigned)Q.tick_count);
+            for (k = 0; k < NLFO; k++) printf(" %u", (unsigned)seq_lfo_zero(k));
+            printf("\n");
+        }
         else if (!strcmp(cmd, "subtrip")) {     /* every sub-sequence, with every ratchet, through a save and a load */
             static uint8_t sb[1 << 14];
             static const int8_t R[5] = {1, 2, 3, 4, 6};
@@ -931,8 +960,8 @@ int main(int argc, char **argv)
             for (c = 0; c < 4; c++) printf(" D-%c=%d/%d/%d/%d", PART_LETTERS[c], MX.pmix[c].lev, MX.pmix[c].pan, MX.pmix[c].drive, MX.pmix[c].verb);
             printf("\n");
         }
-        else if (!strcmp(cmd, "stat")) printf("t=%u playing=%d page=%d slot=%d bpm=%d peak=%.3f erases=%d play_erases=%d rt=%d bg=%d dirty=%d toast='%s'\n", ms, Q.playing, U.page,
-                                            Q.cur_slot, S.bpm, (double)peak, erases, play_erases, rt_writes, U.bg, U.dirty, U.toast_on ? U.toast : "");
+        else if (!strcmp(cmd, "stat")) printf("t=%u playing=%d page=%d slot=%d bpm=%d peak=%.3f erases=%d play_erases=%d rt=%d bg=%d wait=%d brk=%d tick=%u dirty=%d toast='%s'\n", ms, Q.playing, U.page,
+                                            Q.cur_slot, S.bpm, (double)peak, erases, play_erases, rt_writes, U.bg, U.save_slot, Q.brk, (unsigned)Q.tick_count, U.dirty, U.toast_on ? U.toast : "");
         else { fprintf(stderr, "bad line: %s\n", line); return 2; }
     }
     wav_end();

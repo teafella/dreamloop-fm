@@ -9,10 +9,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "pl_engine.h"
 #include "pl_hort.h"
 #include "pl_lxr.h"
 
+uint32_t plat_ticks(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint32_t)(t.tv_nsec / 40 + t.tv_sec * 25000000u); }
 void plat_midi_rt(uint8_t st) { (void)st; }
 static float kit[ENG_NBANK][ENG_NCH][ENG_NSND][ENG_NPARAM];
 static void (*job)(uint32_t);
@@ -76,6 +78,11 @@ int main(void)
                 for (k = 0; k < LXR_NPARAM; k++) lxr_put(p, k, set[k]);
             }
             eng_trigger(c, 0, eng_now() + 8, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0, 0.0f, 0);
+        }
+        if (round % 20 == 0) {                       /* ROOM, SPACE, none; every send full, then one not */
+            static const float V[4] = {0.4f, -0.5f, 0.0f, -0.9f};
+            eng_set_mix(1.0f, 0.2f, 0.1f, V[(round / 20) % 4]);
+            eng_set_track(0, 1.0f, 0.0f, 0.0f, (round / 80) % 2 ? 0.4f : 1.0f);
         }
         for (i = 0; i < 12; i++) {
             int j;

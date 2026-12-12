@@ -68,6 +68,7 @@ int plat_flash_prog(int s, uint32_t off, const void *src, uint32_t n)
     flash_dirty = 1;
     return 0;
 }
+uint32_t plat_ticks(void) { return 0; }
 int plat_flash_prog_rt(int s, uint32_t off, const void *src, uint32_t n)
 {
     rt_writes++;

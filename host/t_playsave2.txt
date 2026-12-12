@@ -1,0 +1,4 @@
+flash load out/playsave.bin
+wait 4600
+stat
+lib

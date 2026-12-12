@@ -9,6 +9,7 @@
 #include <time.h>
 #include "pl_lxr.h"
 #include "pl_app.h"
+uint32_t plat_ticks(void) { return 0; }
 void plat_midi_rt(uint8_t st) { (void)st; }
 uint32_t hort_overflows(void);
 

@@ -6,8 +6,9 @@
 
 /* pages, in the order OCT- / OCT+ walk them */
 enum { PG_STEP, PG_TRACK, PG_PITCH, PG_FILTER, PG_ADSR, PG_FILTER2, PG_ENV2, PG_SYNTH, PG_RANDOM, PG_FX, PG_DELAY, PG_VERB, PG_MIX, PG_PATTERN, PG_SONG,
-       PG_LIB, PG_SETUP, PG_LFO, PG_LFO2, NPAGES };   /* (PG_TRACK: the TRACKS overview, HOME again from STEP) */
+       PG_LIB, PG_SETUP, PG_LFO, PG_LFO2, PG_SCOPE, NPAGES };   /* (PG_TRACK: the TRACKS overview, HOME again from STEP) */
 #define IS_FX_PAGE(p) ((p) >= PG_FX && (p) <= PG_VERB)   /* FX, again: DELAY, REVERB */
+#define IS_SEL_PAGE(p) ((p) == PG_MIX || (p) == PG_DELAY || (p) == PG_VERB)   /* B S M D picks, again: the master */
 #define IS_ENV_PAGE(p) ((p) >= PG_FILTER && (p) <= PG_ENV2)
 
 /* the black keys, left to right: tracks K S H P, sounds 1..4, MUTE, CLEAR, UNDO */
@@ -21,12 +22,16 @@ void ui_step_note(int s, int pit, char *buf, int cap);   /* a step's (s -1: the 
 void ui_shown_sound(sound_t *v, int *len);   /* FILTER, ADSR: the sound (a held step's locks on it), its length */
 int ui_on_lfo(void);                     /* LFO 1 or 2 */
 int ui_lock_slot(int k, char *label, char *value, float *frac, int *bipolar, int *locked);   /* a held step's knob k (0: no such view) */
-int ui_mix_sel(void);                    /* MIX: 0 the sum, 1..4 B S M D, 5..8 the drum */
+enum { SV_SPECTRUM, SV_GONIO, NSCOPEVIEWS };
+int ui_scope_view(void);                 /* GLO's third page: what it draws */
+int ui_mix_sel(void);                    /* MIX, DELAY, REVERB: 0 the sum, 1..4 B S M D, 5..8 the drum */
 int ui_lfo_set(void);                    /* LFO: which of the four on each, 0..3 */
 int ui_lfo_sel(void);                    /* LFO: the one the knobs set, 0 all tracks, 1..4 K S H P */
 int ui_lfo_pick(void);                   /* LFO: the one picked with K S H P (0: none, all tracks) */                   /* TRACKS: the track whose pad is held, -1 none */
 
 enum { OV_NONE, OV_TEMPO, OV_LEVEL, OV_PRESET, OV_ASK, OV_DELAY, OV_VERB };
+
+enum { BG_NONE, BG_AUTO, BG_LIBRARY, BG_USER };   /* U.bg */
 
 typedef struct {
     int page;
@@ -73,11 +78,15 @@ typedef struct {
     uint32_t last_edit;                  /* autosave: the song changed at this time */
     int dirty;
     uint32_t last_input;                 /* any key, button or encoder */
-    int bg;                              /* a background autosave is running (store_bg_step) */
-    uint32_t bg_try_at, prep_at;
+    int bg;                              /* a background save is running (store_bg_step): BG_* */
+    int save_slot;                       /* a library save asked for while playing: slot 1..16, 0 none */
+    int save_told;                       /* ... and its "saves at stop" was shown */
+    int bg_slot;                         /* the library slot being written (BG_LIBRARY) */
+    uint32_t bg_try_at, user_try_at, prep_at;
     eng_meter_t meter;
     float meter_disp[5];
     char load_txt[24];
+    float core_load[2];                  /* MIX: each core's bar */
     int full_redraw;
     int pad_flash[NTRK];                 /* a track pad was hit: its letter flashes */
 } ui_t;
@@ -107,8 +116,10 @@ int ui_rec_armed(void);
 /* platform services the UI calls (pl_platform.h implements them per target) */
 void plat_uboot(void);                   /* enter the update mode (never returns on the device) */
 int plat_save_slot(int slot);            /* 0 = autosave, 1..16 library: write the working song; 0 ok */
-int store_bg_start(void);                /* the autosave while playing: 0 started, 1 not now */
-int store_bg_step(void);                 /* one flash page: 1 running, 0 done, <0 failed */
+int store_bg_start(int slot);            /* a save while playing (0 autosave, 1..16 library): 0 started, 1 not now */
+int store_bg_user(void);                 /* settings and user sounds while playing: 0 started, 1 not now, 2 no change */
+int store_user_due(void);                /* they changed while playing and are not written yet */
+int store_bg_step(void);                 /* 32 bytes: 1 running, 0 done, <0 failed */
 int store_bg_busy(void);
 int store_prep_step(void);               /* stopped and idle: erase one sector ahead; 1 did */
 int plat_load_slot(int slot);            /* read it back into S; 0 ok */
@@ -169,8 +180,8 @@ void ui_notes_in(uint8_t status, uint8_t note, uint8_t vel);   /* a note from MI
 extern uint8_t notes_last[3];            /* the last note in: note, velocity, track * 4 + sound + 1 (0: none yet) */
 void ui_grid_padmode(void);              /* pad controller: toggle punch-ins / finger drumming */
 void ui_grid_undo(int redo);             /* undo (0) or redo (1), as the FM-1's UNDO */
-void ui_grid_patdice(void);              /* the whole pattern and the kit rolled, as ARP held on RANDOM */
-void ui_grid_kitdice(void);              /* the whole kit rolled wide, as ENV held on SOUND */
+void ui_grid_patdice(void);              /* a new sound for the picked track, as ARP held on RANDOM */
+void ui_grid_kitdice(void);              /* the same */
 void ui_grid_rec(void);                  /* REC on / off, as the FM-1's REC */
 const uint8_t *ui_fx_pixels(void);       /* a punch-in's scene now, 24 x 24 (1 lit), or 0 (pl_draw.c) */
 tmix_t *ui_algo_mix(void);               /* the mix ALGORITHM turns: the picked track, or drum */

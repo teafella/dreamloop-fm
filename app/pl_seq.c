@@ -552,6 +552,7 @@ void mix_send(void)
         eng_set_space((float)S.space.dfb / 100.0f, 0.4f + d * (d < 0.0f ? 0.007f : 0.0116f), 0.3f * dh,
                       S.space.vdec ? verb_rt(S.space.vdec, mix_verb() < 0) : 0.0f, vt * 0.008f, 0.35f * vh);
     }
+    eng_set_echo_level((float)S.space.damt / 100.0f);
     for (c = 0; c < NTRK; c++) {
         const tmix_t *t = &MX.tmix[c];
         float g = (float)t->lev / 100.0f;
@@ -774,7 +775,44 @@ static int lfo_step_fx(int k, float pos, float *amt)
 }
 
 
-static void lfo_hit(int lane, float pos, int *prob, int *dly)
+/* A track's (or one drum's) own LFOs count from the bar line nearest its last unmute, a long one coming in where
+ * it is expected: unmuted in a bar's second half, from the next line (until then they hold its start), else from
+ * the line just passed. So a little early and a little late sound the same. The LFOs for all tracks run on
+ * (they are shared). Only LFOs longer than a bar can tell. */
+#define LFO_EARLY (STEPS / 2)            /* steps before a bar line that count as it: the nearest line */
+static uint32_t lfo_zt[NTRK] PL_POOL, lfo_zl[NLANE] PL_POOL;
+static uint8_t lfo_wt[NTRK] PL_POOL, lfo_wl[NLANE] PL_POOL;   /* muted at the last step */
+
+static void lfo_unmutes(int restart)     /* restart: playback starts, every LFO from 0 */
+{
+    const uint32_t bar = (Q.tick_count + LFO_EARLY) / STEPS * STEPS;     /* (tick_count: the step to come) */
+    int i;
+    for (i = 0; i < NTRK; i++) {
+        if (restart) lfo_zt[i] = 0;
+        else if (lfo_wt[i] && !CH[i].mute) lfo_zt[i] = bar;
+        lfo_wt[i] = (uint8_t)(CH[i].mute != 0);
+    }
+    for (i = 0; i < NLANE; i++) {
+        if (restart) lfo_zl[i] = 0;
+        else if (lfo_wl[i] && !lane_silent(i)) lfo_zl[i] = bar;
+        lfo_wl[i] = (uint8_t)(lane_silent(i) != 0);
+    }
+}
+
+uint32_t seq_lfo_zero(int n)
+{
+    const int m = LFO_OF(n);
+    return m == 0 ? 0u : m < LFO_DRUM ? lfo_zt[m - 1] : lfo_zl[TRK_PERC + m - LFO_DRUM];
+}
+
+/* where LFO n is at step at: its own count, held at the start until it begins */
+static float lfo_pos(int n, float at)
+{
+    const float p = at - (float)seq_lfo_zero(n);
+    return p < 0.0f ? 0.0f : p;
+}
+
+static void lfo_hit(int lane, float at, int *prob, int *dly)
 {
     const int which[3] = {0, lane_trk(lane) + 1, lfo_drum(lane)};
     static const uint8_t NOTE_FX[3] = {FX_FM, FX_PITCH, FX_MORPH};
@@ -785,11 +823,12 @@ static void lfo_hit(int lane, float pos, int *prob, int *dly)
     pl_memset(HM.sk, 0, sizeof HM.sk);
     for (i = 0; i < 3 * NLFOSET; i++) {            /* LFO 1 of all, the track, the drum; then LFO 2 of each, and so on */
         const lfo_t *l;
-        float m;
+        float m, pos;
         n = which[i % 3];
         if (n < 0) continue;
         n += i / 3 * NLFO;
         if (!lfo_on(n)) continue;
+        pos = lfo_pos(n, at);
         l = &S.lfo[n];
         if (l->tgt >= LT_FX && l->tgt < LT_SYN) {
             int k = l->tgt - LT_FX, j;
@@ -1016,10 +1055,20 @@ static void start_here(void)
     Q.song_play = 0;
     Q.hold_mode = 0;
     pl_memset(TH, 0, sizeof TH);
+    lfo_unmutes(1);
     early_scan();
     Q.next_sample = eng_now() + Q.look + early;
     Q.frac = 0.0f;
     Q.playing = 1;
+    Q.brk = BRK_NONE;
+}
+
+void seq_resume(void)
+{
+    early_scan();
+    Q.next_sample = eng_now() + Q.look + early;
+    Q.frac = 0.0f;
+    Q.brk = BRK_NONE;
 }
 
 /* start (PLAY, or a song loaded while it plays). Following an outside clock that runs: not from step 1 at once,
@@ -1043,6 +1092,7 @@ void seq_stop(void)
 {
     if (Q.playing) eng_midi_clock_stop();
     Q.playing = 0;
+    Q.brk = BRK_NONE;
 }
 void seq_toggle(void) { if (Q.playing) seq_stop(); else seq_start(); }
 
@@ -1080,6 +1130,7 @@ static void tick(uint32_t t)
     }
 
     if (Q.tick_count % STEPS == 0) ev_bar(Q.tick_count / STEPS);   /* evolve: a new variation, a fill */
+    lfo_unmutes(0);
 
     /* punch-in automation: record the held fx, erase, or play the lane back */
     pat = &S.pat[Q.cur_slot];
@@ -1179,7 +1230,7 @@ static void tick(uint32_t t)
         if (mode == 0 && !skip && lfo_on(ln)) {      /* the track's own LFO: a roll, repeat or skip on its steps */
             int tg = S.lfo[ln].tgt - LT_FX;
             float a;
-            if ((tg == FX_ROLL || tg == FX_REP || tg == FX_SKIP) && lfo_fx(ln, tg, (float)Q.tick_count, &a)) {
+            if ((tg == FX_ROLL || tg == FX_REP || tg == FX_SKIP) && lfo_fx(ln, tg, lfo_pos(ln, (float)Q.tick_count), &a)) {
                 if (tg == FX_ROLL) { tmode = 1; trat = (int)fx_value_of(FX_ROLL, a); }
                 else if (tg == FX_REP) { tmode = 2; trep = (int)fx_value_of(FX_REP, a); }
                 else if (pl_rng_range(&RNG, 1, 100) <= (int)fx_value_of(FX_SKIP, a)) tskip = SKIPS[pl_rng_range(&RNG, 0, 4)];
@@ -1326,6 +1377,10 @@ void seq_schedule(uint32_t extra)
         uint32_t whole;
         float plain = seq_step_samples();
         if (seq_stop_at && Q.tick_count >= seq_stop_at) { Q.playing = 0; break; }
+        if (Q.brk && Q.tick_count % STEPS == 0) {      /* (tick_count: the step to come) */
+            if (Q.brk == BRK_ASKED) { Q.brk = BRK_HELD; Q.brk_at = Q.next_sample; }
+            break;
+        }
         tick(Q.next_sample);
         whole = ext_step_time(Q.next_sample, plain);   /* following: where the outside clock puts the next step */
         if (whole) { Q.next_sample += whole; Q.frac = 0.0f; continue; }

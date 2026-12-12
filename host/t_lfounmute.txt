@@ -1,0 +1,34 @@
+# a track's own LFOs count from the bar line nearest its unmute: just before and just after give the same
+wait 4600
+tap PLAY
+wait 1000
+down MUTE
+tap K
+up MUTE
+echo --- unmute late in the second bar, then look in the third: from step 32
+wait 2600
+lfozero
+down MUTE
+tap K
+up MUTE
+wait 300
+lfozero
+wait 1000
+down MUTE
+tap K
+up MUTE
+wait 2200
+echo --- unmute just after a bar line: from that line
+wait 600
+lfozero
+down MUTE
+tap K
+up MUTE
+wait 300
+lfozero
+echo --- stop and play: all from 0 again
+tap PLAY
+wait 500
+tap PLAY
+wait 500
+lfozero

@@ -62,6 +62,8 @@ int plat_headphones(void)
     return state;
 }
 
+uint32_t plat_ticks(void) { return fm1_ticks(); }
+
 static void audio_silence(void)              /* IRQs off: the DMA would loop stale audio (buzz) */
 {
     uint32_t i;
@@ -86,55 +88,56 @@ void fm1_alnk0_irq(void)                     /* via isr_alnk0 (bsp/chip/fm1_isr.
 #endif
         pl_app_audio(aL, aR, (int)HALF_FRAMES);
         {   /* sync on: the left channel is only the pulse, sent at full scale (+6 dB over the music) */
-            float sl = eng_sync_out() ? 2.0f * OUT_SCALE : OUT_SCALE;
-            for (i = 0; i < HALF_FRAMES; i++) {
-                o[2u * i] = (int32_t)(aL[i] * sl);
-                o[2u * i + 1u] = (int32_t)(aR[i] * OUT_SCALE);
-            }
-        }
+            const int sync = eng_sync_out();
+            const float sl = sync ? 2.0f * OUT_SCALE : OUT_SCALE;
+            float g0 = 1.0f, st = 0.0f;
 #if FELUCCA_UAC
-        if (uac.feed && usb_stems) {         /* the stems: K S H P mono (-6 dB, before the bus), the master L R */
-            const float *sk = eng_stem(0), *ss = eng_stem(1), *sh = eng_stem(2), *sp = eng_stem(3);
-            const float sc = OUT_SCALE / 256.0f;
-            for (i = 0; i < HALF_FRAMES; i++) {
-                int32_t ml = o[2u * i] * 2, mr = o[2u * i + 1u] * 2;
-                ml = ml > 8388607 ? 8388607 : ml < -8388607 ? -8388607 : ml;
-                mr = mr > 8388607 ? 8388607 : mr < -8388607 ? -8388607 : mr;
-                stem_w[3u * i] = (uint32_t)(uint16_t)uac_s16((int32_t)(sk[i] * sc)) |
-                                 (uint32_t)(uint16_t)uac_s16((int32_t)(ss[i] * sc)) << 16;
-                stem_w[3u * i + 1u] = (uint32_t)(uint16_t)uac_s16((int32_t)(sh[i] * sc)) |
-                                      (uint32_t)(uint16_t)uac_s16((int32_t)(sp[i] * sc)) << 16;
-                stem_w[3u * i + 2u] = (uint32_t)(uint16_t)uac_in16(ml) | (uint32_t)(uint16_t)uac_in16(mr) << 16;
-            }
-            uac_tap_words(stem_w, HALF_FRAMES);
-        } else if (uac.feed) {               /* the USB audio input wants full-scale 24 bit */
-            for (i = 0; i < HALF_WORDS; i++) {
-                int32_t v = o[i] * 2;
-                uac_tmp[i] = v > 8388607 ? 8388607 : v < -8388607 ? -8388607 : v;
-            }
-            uac_tap(uac_tmp, HALF_FRAMES);
-        }
-        {   /* the speaker: the MASTER pot (the engine leaves it out, so the USB feed above is at full level), and
-             * nothing else. The gain ramps over the half. */
-            float g1 = eng_master_now(), g0 = dac_gain;   /* (USB ONLY no longer silences it: the pot does) */
-            int sync = eng_sync_out();
-            if (g0 != 1.0f || g1 != 1.0f) {
-                float st = (g1 - g0) / (float)HALF_FRAMES;
+            /* USB first, at full level, from the float buffers: the DMA's buffer must never hold it. A render that
+             * runs late is played while it is being written, and audio not yet turned down came out as pops with
+             * the pot at zero */
+            if (uac.feed && usb_stems) {     /* the stems: K S H P mono (-6 dB, before the bus), the master L R */
+                const float *sk = eng_stem(0), *ss = eng_stem(1), *sh = eng_stem(2), *sp = eng_stem(3);
+                const float sc = OUT_SCALE / 256.0f;
                 for (i = 0; i < HALF_FRAMES; i++) {
-                    float g = g0 + st * (float)i;
-                    if (!sync) o[2u * i] = (int32_t)((float)o[2u * i] * g);   /* (the left is the sync pulse then) */
-                    o[2u * i + 1u] = (int32_t)((float)o[2u * i + 1u] * g);
+                    int32_t ml = (int32_t)(aL[i] * sl) * 2, mr = (int32_t)(aR[i] * OUT_SCALE) * 2;
+                    ml = ml > 8388607 ? 8388607 : ml < -8388607 ? -8388607 : ml;
+                    mr = mr > 8388607 ? 8388607 : mr < -8388607 ? -8388607 : mr;
+                    stem_w[3u * i] = (uint32_t)(uint16_t)uac_s16((int32_t)(sk[i] * sc)) |
+                                     (uint32_t)(uint16_t)uac_s16((int32_t)(ss[i] * sc)) << 16;
+                    stem_w[3u * i + 1u] = (uint32_t)(uint16_t)uac_s16((int32_t)(sh[i] * sc)) |
+                                          (uint32_t)(uint16_t)uac_s16((int32_t)(sp[i] * sc)) << 16;
+                    stem_w[3u * i + 2u] = (uint32_t)(uint16_t)uac_in16(ml) | (uint32_t)(uint16_t)uac_in16(mr) << 16;
                 }
+                uac_tap_words(stem_w, HALF_FRAMES);
+            } else if (uac.feed) {           /* the USB audio input wants full-scale 24 bit */
+                for (i = 0; i < HALF_WORDS; i++) {
+                    int32_t v = (int32_t)(i & 1u ? aR[i >> 1] * OUT_SCALE : aL[i >> 1] * sl) * 2;
+                    uac_tmp[i] = v > 8388607 ? 8388607 : v < -8388607 ? -8388607 : v;
+                }
+                uac_tap(uac_tmp, HALF_FRAMES);
             }
-            dac_gain = g1;
-        }
+            {   /* the speaker: the MASTER pot (the engine leaves it out, so the USB feed above is at full level),
+                 * and nothing else. The gain ramps over the half. (USB ONLY no longer silences it: the pot does) */
+                const float g1 = eng_master_now();
+                g0 = dac_gain;
+                st = (g1 - g0) / (float)HALF_FRAMES;
+                dac_gain = g1;
+            }
 #endif
+            for (i = 0; i < HALF_FRAMES; i++) {
+                const float g = g0 + st * (float)i;
+                o[2u * i] = (int32_t)(aL[i] * sl * (sync ? 1.0f : g));   /* (the sync pulse stays full) */
+                o[2u * i + 1u] = (int32_t)(aR[i] * OUT_SCALE * g);
+            }
+        }
         fm1_audio_ack_half();
         audio_halves++;
         us = (fm1_ticks() - t0 - t5_nested_ticks) / FM1_TICKS_PER_US;
         if (us > audio_max_us) audio_max_us = us;
         audio_last_us = us;
         eng_note_load((float)(int32_t)us / (float)(int32_t)(HALF_FRAMES * 1000000u / 44118u));
+        eng_note_cores((float)(int32_t)us / (float)(int32_t)(HALF_FRAMES * 1000000u / 44118u),
+                       (float)(int32_t)(HALF_FRAMES * 1000000u / 44118u * FM1_TICKS_PER_US));
         if (fm1_audio_free_half() != half) audio_late++;
     }
     in_audio = 0;
@@ -798,7 +801,8 @@ int plat_flash_prog_rt(int s, uint32_t off, const void *src, uint32_t n)
 #if FELUCCA_UAC
     if (uac.feed) return 1;                  /* USB audio streams: its 1 ms packets would miss the write */
 #endif
-    if (!chunk_us || chunk_us + margin >= half_us) return 1;   /* not measured yet (a stopped save does) / too slow */
+    if (!chunk_us) chunk_us = 600u;          /* not measured yet: a usual write; the first one corrects it */
+    if (chunk_us + margin >= half_us) return 1;   /* too slow */
     for (i = 0; i < n; i++) bounce[i] = ((const uint8_t *)src)[i];
     h = audio_halves;
     t0 = fm1_ticks();

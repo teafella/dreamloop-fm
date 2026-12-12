@@ -1,0 +1,29 @@
+# SAVE while the song plays: written in the background, no erase and no blocking write. Then a stop and a reboot
+# image; host/t_playsave2.txt loads it and looks
+wait 4600
+tap PLAY
+wait 500
+echo --- save to slot 1 while playing
+tap SAVE
+wait 200
+tap SAVE
+wait 200
+stat
+wait 4000
+stat
+lib
+echo --- again after a change, to the open slot
+tap HOME
+tap w1
+wait 200
+tap SAVE
+wait 200
+tap SAVE
+wait 4000
+stat
+lib
+echo --- stop, reboot
+tap PLAY
+wait 6000
+stat
+flash save out/playsave.bin

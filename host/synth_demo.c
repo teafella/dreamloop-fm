@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "pl_app.h"
+uint32_t plat_ticks(void) { return 0; }
 void plat_midi_rt(uint8_t st) { (void)st; }
 
 #define SRATE 44100

@@ -9,6 +9,7 @@ static void wav(const char *fn, const float *l, const float *r, int n, int sr){
   v=sr*4; fwrite(&v,4,1,f); s=4; fwrite(&s,2,1,f); s=16; fwrite(&s,2,1,f);
   fwrite("data",1,4,f); v=n*4; fwrite(&v,4,1,f);
   for(i=0;i<n;i++){ s=(int16_t)(l[i]*32000); fwrite(&s,2,1,f); s=(int16_t)(r[i]*32000); fwrite(&s,2,1,f);} fclose(f);}
+uint32_t plat_ticks(void) { return 0; }
 int main(int argc,char**argv){
   int sr=44100, n=(sr*8/128)*128, i, c, s; float *L=calloc(n,4),*R=calloc(n,4);
   eng_init(sr);

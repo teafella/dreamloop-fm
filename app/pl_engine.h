@@ -53,7 +53,9 @@ void eng_init(float sample_rate);
 float eng_sr(void);
 uint32_t eng_now(void);                            /* samples rendered so far */
 /* the scope: the samples of voice ch (-1 none) as they are rendered. eng_scope_head: the next place of the ring */
-#define ENG_SCOPE_N 800
+#define ENG_SCOPE_N 1024
+#define ENG_SCOPE_MIX ENG_NCH               /* eng_set_scope: the final mix, mono */
+#define ENG_SCOPE_LR (ENG_NCH + 1)          /* the final mix as L R pairs: half as long */
 void eng_set_scope(int ch);
 int eng_scope_head(void);
 int eng_scope_at(int i);                           /* about +-8000 full */
@@ -101,6 +103,7 @@ void eng_set_mix(float vol_gain, float comp01, float drive01, float verb01);
 void eng_set_track(int ch, float gain, float pan, float drive01, float send01);   /* the track mixer: level as a
                                                    gain, pan -1..1, its own drive, its reverb send */
 void eng_set_delay_send(int ch, float send01);   /* a track's send into the echo (the punch-in's, at its time) */
+void eng_set_echo_level(float g01);               /* what the tracks send into the echo: 0..1 */
 void eng_set_space(float dly_fb, float dly_lp, float dly_hp, float verb_rt, float verb_tone, float verb_hp);   /* the echo's feedback and loop
                                                    low-pass, the reverb's RT60 (0: with its amount) and what is added to its damping */
 void eng_track_peaks(float *p);                    /* ENG_NCH peaks since the last call (after level and pan) */
@@ -114,10 +117,12 @@ int eng_sync_out(void);                            /* 1: the left channel carrie
 void eng_set_sync_out(int on);                     /* left: sync pulses, right: drums mono */
 void sync_apply(void);   /* SET.sync + headphones -> the engine's sync output */
 
-typedef struct { float out, gr, heat, verb, load_peak, load_avg; int over; } eng_meter_t;
+typedef struct { float out, gr, heat, verb, load_peak, load_avg; int over; float core[2]; } eng_meter_t;   /* core: each one's own share of the time */
 void eng_meter(eng_meter_t *m);                    /* load since the last call (and the levels, kept) */
 void eng_meter_levels(eng_meter_t *m);             /* peak levels since the last call (each frame) */
 void eng_note_load(float busy_fraction);           /* the platform reports how long a render took */
+void eng_note_cores(float busy_fraction, float half_ticks);   /* ... and the same, to split between the cores:
+                                                     * half_ticks, the time one buffer has, in plat_ticks */
 
 /* render n stereo frames as float, -1..1 after the soft clip (before the MASTER gain) */
 void eng_render(float *left, float *right, int n);

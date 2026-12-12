@@ -10,10 +10,11 @@
  *   4..    the pool: a song takes 1..3 sectors
  * A save writes the song into free sectors (never the ones its old copy holds), then the index into
  * the next free record: a power cut at any point leaves the previous state in charge.
- * The background autosave (store_bg_*): while the song plays, an erase would stop the audio (every
- * interrupt off for 8..20 ms), so the autosave then only programs sectors erased beforehand, one page per
- * call, with plat_flash_prog_rt (the FM-1 fits each page between two audio halves). store_prep_step erases
- * those sectors ahead, while everything is stopped and quiet. */
+ * Background saving (store_bg_*): while the song plays, an erase would stop the audio (every interrupt off
+ * for 8..20 ms) and a long write would hold up the sequencer, so every save then (autosave, library,
+ * settings and user sounds) only programs sectors erased beforehand, 32 bytes per call, with
+ * plat_flash_prog_rt (the FM-1 fits each write between two audio halves). store_prep_step erases those
+ * sectors ahead, while everything is stopped and quiet. A save that finds no erased room waits for the stop. */
 #include "pl_ui.h"
 #include "pl_port.h"
 
@@ -401,6 +402,7 @@ int store_song_encode(uint8_t *buf, int cap)
         w8(&w, S.space.dfb); w8(&w, S.space.dtone); w8(&w, S.space.vdec); w8(&w, S.space.vtone);
     }
     w8(&w, 'E');                                   /* ECHO's amounts are the bipolar ones */
+    if (S.space.damt != SPACE_DEF.damt) { w8(&w, 'D'); w8(&w, S.space.damt); }   /* after 'E': older versions stop there */
     return w.bad ? -1 : w.n;
 }
 
@@ -681,6 +683,7 @@ int store_song_decode(const uint8_t *buf, int len)
         S.space.vdec = (uint8_t)pl_clampi(r8(&r), 0, 100); S.space.vtone = (uint8_t)pl_clampi(r8(&r), 0, 100);
     }
     if (!(r.at < len && buf[r.at] == 'E')) echo_upgrade();
+    else if (r.at + 3 <= len && buf[r.at + 1] == 'D') S.space.damt = (uint8_t)pl_clampi(buf[r.at + 2], 0, 100);
     return r.bad ? -1 : 0;
 }
 
@@ -915,6 +918,13 @@ static int pick_sectors(int need, uint8_t *pick, int erased_only)
     return got == need;
 }
 
+static int erased_free(void)
+{
+    int sec, n = 0;
+    for (sec = POOL0; sec < PL_NSEC; sec++) n += ((blank >> sec) & 1u) && sector_free(&IDX, sec, -1);
+    return n;
+}
+
 static void slot_fill(slotinfo_t *si, int need, const uint8_t *pick, int len)
 {
     int k;
@@ -969,95 +979,143 @@ int store_autosave_is(int slot)
     return index_commit(&nx);
 }
 
-/* ------------------------------------------------------------ the background autosave */
+/* ------------------------------------------------------------ background saving */
+
+#define BG_SEGS (MAXSEC + 2)             /* a song's sectors, then the index body, then its header */
 
 static struct {
-    int on, result, need, len, isec, islot;
-    uint32_t at;                         /* bytes written: the song, then the index body, then its header */
-    uint8_t pick[MAXSEC];
+    int on, result, len, isec, islot, user;
+    int nseg, seg;
+    uint32_t at;                         /* bytes written of the segment in hand */
+    struct { int sec; uint32_t off, len; const uint8_t *src; } s[BG_SEGS];
     index_t nx;
+    rec_t h;                             /* a settings record's header */
     uint8_t rec[IREC];
 } BG;
 
-static int xfer_hold PL_POOL;                  /* the viewer page fills the blob: no autosave meanwhile */
+static int xfer_hold PL_POOL;                  /* the viewer page fills the blob: no background save meanwhile */
+static int usr_due PL_POOL;                    /* settings or user sounds changed while playing: not written yet */
 
 static void bg_cancel(void)
 {
     if (!BG.on) return;
     BG.on = 0;
     BG.result = -9;                      /* the sectors it touched stay as they are: free, not erased */
-    if (BG.at > (uint32_t)BG.len && BG.isec == idx_copy && idx_next <= BG.islot)
+    if (BG.user) usr_due = 1;
+    else if (BG.seg >= BG.nseg - 2 && BG.isec == idx_copy && idx_next <= BG.islot)
         idx_next = BG.islot + 1;         /* its index record was begun: the next one goes after it */
 }
 
-/* start an autosave that needs no erase: 0 started, 1 not possible now (no erased room), <0 error */
-int store_bg_start(void)
+static void bg_seg(int sec, uint32_t off, const void *src, uint32_t len)
 {
-    int len, need, sec, slot;
-    if (BG.on) return 0;
-    if (xfer_hold) return 1;                     /* (the viewer page is filling the blob) */
-    len = store_song_encode(blob, BLOB_MAX);
-    if (len < 0) return -1;
-    need = (len + (int)SEC - 1) / (int)SEC;
-    if (!pick_sectors(need, BG.pick, 1)) return 1;
-    if (index_place(0, &sec, &slot)) return 1;
-    BG.need = need;
-    BG.len = len;
-    BG.isec = sec;
-    BG.islot = slot;
-    BG.nx = IDX;
-    slot_fill(&BG.nx.slot[0], need, BG.pick, len);
-    index_record(BG.rec, &BG.nx);
+    BG.s[BG.nseg].sec = sec;
+    BG.s[BG.nseg].off = off;
+    BG.s[BG.nseg].src = (const uint8_t *)src;
+    BG.s[BG.nseg].len = len;
+    BG.nseg++;
+}
+
+static void bg_begin(void)
+{
+    BG.seg = 0;
     BG.at = 0;
     BG.result = 1;
     BG.on = 1;
+}
+
+/* start a save that needs no erase (0 = the autosave, 1..16 the library): 0 started, 1 not possible now
+ * (no erased room), <0 error */
+int store_bg_start(int slot)
+{
+    int len, need, sec, islot, k;
+    uint8_t pick[MAXSEC];
+    if (BG.on) return 1;
+    if (xfer_hold) return 1;                     /* (the viewer page is filling the blob) */
+    if (slot < 0 || slot >= NSLOT) return -1;
+    len = store_song_encode(blob, BLOB_MAX);
+    if (len < 0) return -1;
+    need = (len + (int)SEC - 1) / (int)SEC;
+    if (slot == 0 && erased_free() < 2 * need) return 1;   /* the autosave leaves room for a SAVE */
+    if (!pick_sectors(need, pick, 1)) return 1;
+    if (index_place(0, &sec, &islot)) return 1;
+    BG.user = 0;
+    BG.len = len;
+    BG.isec = sec;
+    BG.islot = islot;
+    BG.nx = IDX;
+    slot_fill(&BG.nx.slot[slot], need, pick, len);
+    if (slot != 0) BG.nx.slot[0] = BG.nx.slot[slot];    /* (as plat_save_slot) */
+    index_record(BG.rec, &BG.nx);
+    BG.nseg = 0;
+    for (k = 0; k < need; k++)
+        bg_seg(pick[k], 0, blob + k * SEC, (uint32_t)(len - k * (int)SEC) > SEC ? SEC : (uint32_t)(len - k * (int)SEC));
+    bg_seg(sec, (uint32_t)islot * IREC + sizeof(rec_t), BG.rec + sizeof(rec_t), sizeof(index_t));
+    bg_seg(sec, (uint32_t)islot * IREC, BG.rec, sizeof(rec_t));      /* the header last: it commits */
+    bg_begin();
     return 0;
 }
+
+static int user_sector(void) { return usr_copy == 2 ? 3 : 2; }
+
+/* the same for settings and user sounds: 0 started, 1 not possible now, 2 nothing changed, <0 error */
+int store_bg_user(void)
+{
+    int len, to = user_sector();
+    if (BG.on) return 1;
+    if (xfer_hold) return 1;
+    len = store_user_encode(blob, (int)(SEC - sizeof(rec_t)));
+    if (len < 0) return -1;
+    BG.h.crc = crc32(blob, (uint32_t)len);
+    if (usr_copy >= 0 && BG.h.crc == usr_crc && (uint32_t)len == usr_len) { usr_due = 0; return 2; }
+    if (!((blank >> to) & 1u)) return 1;
+    BG.h.magic = USR_MAGIC; BG.h.seq = usr_seq + 1u; BG.h.len = (uint32_t)len;
+    BG.user = 1;
+    BG.nseg = 0;
+    bg_seg(to, sizeof(rec_t), blob, (uint32_t)len);
+    bg_seg(to, 0, &BG.h, sizeof BG.h);
+    bg_begin();
+    usr_due = 0;                                 /* (a change from now on marks it again) */
+    return 0;
+}
+
+int store_user_due(void) { return usr_due; }
 
 /* 32 bytes: 1 still running, 0 done, <0 failed (or cancelled by another save or load) */
 int store_bg_step(void)
 {
-    uint32_t total = (uint32_t)BG.len, body = sizeof(index_t), sec_off, n;
+    uint32_t sec_off, n;
     int sec, rc;
-    const uint8_t *src;
     if (!BG.on) return BG.result;
-    if (BG.at < total) {                                   /* the song, sector by sector */
-        sec = BG.pick[BG.at / SEC];
-        sec_off = BG.at % SEC;
-        n = total - BG.at;
-        src = blob + BG.at;
-    } else if (BG.at < total + body) {                     /* the index record's body */
-        sec = BG.isec;
-        sec_off = BG.islot * IREC + sizeof(rec_t) + (BG.at - total);
-        n = total + body - BG.at;
-        src = BG.rec + sizeof(rec_t) + (BG.at - total);
-    } else {                                               /* and its header: the commit */
-        sec = BG.isec;
-        sec_off = BG.islot * IREC;
-        n = sizeof(rec_t);
-        src = BG.rec;
-    }
+    sec = BG.s[BG.seg].sec;
+    sec_off = BG.s[BG.seg].off + BG.at;
+    n = BG.s[BG.seg].len - BG.at;
     if (n > 32u - (sec_off & 31u)) n = 32u - (sec_off & 31u);   /* 32 bytes: one short write between two renders */
-    if (n > SEC - sec_off) n = SEC - sec_off;
     blank &= ~(1u << sec);
-    rc = plat_flash_prog_rt(sec, sec_off, src, n);
+    rc = plat_flash_prog_rt(sec, sec_off, BG.s[BG.seg].src + BG.at, n);
     if (rc == 1) return 1;                                 /* not now: the next frame */
-    if (rc) { BG.on = 0; BG.result = -4; return BG.result; }
-    if (BG.at >= total + body) {
-        index_done(&BG.nx, BG.isec, BG.islot);
-        BG.on = 0;
-        BG.result = 0;
-        return 0;
-    }
+    if (rc) { BG.on = 0; BG.result = -4; if (BG.user) usr_due = 1; return BG.result; }
     BG.at += n;
-    return 1;
+    if (BG.at < BG.s[BG.seg].len) return 1;
+    BG.at = 0;
+    if (++BG.seg < BG.nseg) return 1;
+    if (BG.user) {
+        usr_seq++;
+        usr_copy = sec;
+        usr_crc = BG.h.crc;
+        usr_len = BG.h.len;
+    } else {
+        index_done(&BG.nx, BG.isec, BG.islot);
+    }
+    BG.on = 0;
+    BG.result = 0;
+    return 0;
 }
 
 int store_bg_busy(void) { return BG.on; }
 
 /* the viewer page's WAV export (2.0.2): the song as a save has it, in the blob, read out in pieces. An autosave
  * on its way already holds it there (the song of a moment ago); its length, else <0 */
-int store_snap(void) { return BG.on ? BG.len : store_song_encode(blob, BLOB_MAX); }
+int store_snap(void) { return BG.on && !BG.user ? BG.len : store_song_encode(blob, BLOB_MAX); }
 const uint8_t *store_snap_bytes(void) { return blob; }
 
 /* songs to and from the viewer page (2.0.2): a library slot as it lies in flash (0: empty, <0 unreadable), the
@@ -1135,9 +1193,11 @@ int plat_slot_info(int slot, int *bpm, int *pats)
 
 int plat_save_user(void)
 {
-    int len, to = usr_copy == 2 ? 3 : 2;
+    int len, to = user_sector();
     uint32_t crc;
+    if (Q.playing && Q.brk != BRK_FLASH) { usr_due = 1; return 0; }    /* written in the background: pl_ui.c, saves_run */
     bg_cancel();
+    usr_due = 0;
     len = store_user_encode(blob, (int)(SEC - sizeof(rec_t)));
     if (len < 0) return -1;
     crc = crc32(blob, (uint32_t)len);
