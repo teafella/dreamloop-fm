@@ -4,7 +4,9 @@ Newest first.
 
 ## Next
 
-- **SEQ held + a white key** picks that pattern from any page, without leaving it (not in song mode). Outside song mode,
+- **SEQ held + a white key** picks that pattern from any page, without leaving it (not in song mode);
+  while SEQ is down the keys light the patterns that have notes, and letting go
+  after holding it changes nothing (a tap still changes page). Outside song mode,
   SEQ on its own now changes page when let go.
 - **ALGORITHM shows a small popup** at the bottom (gain and drive; with OCT- or OCT+ held, the send), not a full
   screen.

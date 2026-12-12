@@ -1774,6 +1774,7 @@ static void button_down(int b)
         break;                                       /* again: on release the next page (held: a knob picks) */
     case B_GLO: go_page(U.page == PG_MIX ? PG_SETUP : U.page == PG_SETUP ? PG_SCOPE : PG_MIX); break;
     case B_SEQ:                                   /* (on release: a white key held with it picks a pattern instead; */
+        U.full_redraw = 1;                           /* (the keys light the patterns while it is down) */
         if (S.song_on && U.page != PG_SONG) { go_page(PG_SONG); btn_used[B_SEQ] = 1; }   /* in song mode, at once) */
         break;
     case B_SAVE: break;                           /* (on release: a hold keeps the evolve variation) */
@@ -2038,7 +2039,8 @@ static void save_press(void)
 static void button_up(int b, uint32_t held)
 {
     if (b == B_SAVE && !btn_used[B_SAVE]) save_press();
-    if (b == B_SEQ && !btn_used[B_SEQ])
+    if (b == B_SEQ) U.full_redraw = 1;
+    if (b == B_SEQ && !btn_used[B_SEQ] && (U.page == PG_SONG || held < TAP_MS))   /* (held: only a look) */
         go_page(U.page == PG_SONG ? PG_PATTERN : U.page == PG_PATTERN ? PG_SONG : PG_PATTERN);
     if (b == B_HOME && !btn_used[B_HOME] && held < NAV_HOLD_MS) go_page(U.page == PG_STEP ? PG_TRACK : PG_STEP);   /* again: TRACKS */
     if (b == B_FX && !btn_used[B_FX] && held < TAP_MS)
@@ -2464,9 +2466,10 @@ void ui_leds(void)
     /* white keys */
     for (w = 0; w < 16; w++) {
         uint8_t *l = &pl_leds[NBTN + WHITE_KEY[w]];
-        if (fx_mode()) {
+        const int peek = ((prev.buttons >> B_SEQ) & 1u) && !S.song_on;   /* SEQ held: the patterns, on any page */
+        if (fx_mode() && !peek) {
             *l = Q.fx_live[w] ? LED_ON : ((Q.shown_bits >> w) & 1u) ? LED_MID : LED_OFF;
-        } else if (U.page == PG_PATTERN) {
+        } else if (U.page == PG_PATTERN || peek) {
             *l = (Q.queued == w) ? LED_BREATH : (Q.cur_slot == w) ? LED_ON : pattern_has_notes(w) ? LED_MID : LED_OFF;
         } else if (U.page == PG_SONG) {
             const int r = song_row_playing();        /* the selected row's pattern lit, the playing one breathing */
