@@ -764,7 +764,7 @@ static void lfo_hit(int lane, float pos, int *prob, int *dly)
     HM.vol = HM.pit = HM.pan = HM.dec = HM.tone = HM.ds = HM.vs = 0.0f;
     HM.fx[0] = HM.fx[1] = HM.fx[2] = -1.0f;
     pl_memset(HM.sk, 0, sizeof HM.sk);
-    for (i = 0; i < 6; i++) {                      /* LFO 1 of all, the track, the drum; then LFO 2 of each */
+    for (i = 0; i < 3 * NLFOSET; i++) {            /* LFO 1 of all, the track, the drum; then LFO 2 of each, and so on */
         const lfo_t *l;
         float m;
         n = which[i % 3];
@@ -1147,9 +1147,12 @@ static void tick(uint32_t t)
         float sdur = dur / (float)mul;               /* one step of this track (at div 1) */
         int ln = trk + 1;                            /* a drum's own LFO, if it works the steps, before D's */
         {   /* of LFO 1 and 2, the first that works the steps */
-            const int c[4] = {lfo_drum(i), trk + 1, lfo_drum(i) < 0 ? -1 : lfo_drum(i) + NLFO, trk + 1 + NLFO};
-            int q;
-            for (q = 0; q < 4; q++) {
+            int c[2 * NLFOSET], q;
+            for (q = 0; q < NLFOSET; q++) {
+                c[2 * q] = lfo_drum(i) < 0 ? -1 : lfo_drum(i) + q * NLFO;
+                c[2 * q + 1] = trk + 1 + q * NLFO;
+            }
+            for (q = 0; q < 2 * NLFOSET; q++) {
                 const int tg = c[q] >= 0 && lfo_on(c[q]) ? S.lfo[c[q]].tgt - LT_FX : -1;
                 if (tg == FX_ROLL || tg == FX_REP || tg == FX_SKIP) { ln = c[q]; break; }
             }
@@ -1359,8 +1362,11 @@ void seq_apply_fx(void)
             lfo_amt[j] = -1.0f;
             if (pos < 0.0f || Q.fx_live[k]) continue;
             {
-                n = lfo_on(0) && S.lfo[0].tgt == LT_FX + k ? 0 : NLFO;   /* (LFO 1 first) */
-                if (lfo_on(n) && S.lfo[n].tgt == LT_FX + k) {   /* (the mix: only the LFOs for all tracks) */
+                int q;
+                n = -1;
+                for (q = 0; q < NLFOSET && n < 0; q++)   /* (LFO 1 first) */
+                    if (lfo_on(q * NLFO) && S.lfo[q * NLFO].tgt == LT_FX + k) n = q * NLFO;
+                if (n >= 0) {   /* (the mix: only the LFOs for all tracks) */
                     if (lfo_fx(n, k, pos, &a)) { lfo_amt[j] = a; bits |= (uint16_t)(1u << k); }
                     else bits &= (uint16_t)~(1u << k);
                 }

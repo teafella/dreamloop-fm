@@ -4,6 +4,9 @@ Newest first.
 
 ## Next
 
+- **Four LFOs on every track and drum** (was two): the LFO key steps LFO 1, 2, 3, 4; each page is the same set
+  of tabs (all tracks, B, S, M, D and D's four drums) and every LFO has its own target, shape, rate and depth. They
+  add up. Songs with LFO 3 or 4 need this version (older firmware plays the rest of the song).
 - **From upstream PlayLoop FM (merged):** MELODY is now an IDM piece (pedal bass, slow pad, odd-length arps, a sad
   line) and DRONE has long forms; picking a pattern on PATTERNS or the Launchpad ends song mode (playing: it follows
   at the bar; stopped: PLAY plays it); a save while playing waits for the gap after a render for each flash write (no

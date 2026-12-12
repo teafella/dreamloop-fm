@@ -152,7 +152,8 @@ _Static_assert(LT_CUTOFF - LT_SYN + 1 == EM_CUTOFF && LT_LXR - LT_SYN + 1 == EM_
 #define LFO_DRUM (NTRK + 1)              /* the first drum's own LFO */
 #define NLFO (LFO_DRUM + 4)              /* 0: all tracks; 1..4: B S M D; 5..8: D's kick, snare, hat, perc */
 #define NLRATE 8                         /* 1/16 1/8 1/4 1/2 1 2 4 8 bars, always on the tempo */
-#define NLFOS (NLFO * 2)                 /* two of each: n, and n + NLFO (LFO 2) */
+#define NLFOSET 4                        /* LFOs on each: n, n + NLFO (LFO 2), LFO 3, LFO 4 */
+#define NLFOS (NLFO * NLFOSET)
 #define LFO_OF(n) ((n) % NLFO)           /* which one of them: all, a track, a drum */
 typedef struct { uint8_t shape, rate, tgt; int8_t dep; } lfo_t;   /* tgt LT_*; dep -100..100 */
 

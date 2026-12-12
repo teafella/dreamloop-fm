@@ -39,7 +39,18 @@ static uint32_t undo_at;
 static const char *const PAGE_NAMES[NPAGES] = {
     "STEP", "TRACKS", "PITCH", "FILTER 1", "ENV 1", "FILTER 2", "ENV 2", "SYNTH", "RANDOM", "PUNCH-IN", "DELAY", "REVERB", "MIX", "PATTERNS", "SONG",
     "LIBRARY", "SETUP", "LFO 1", "LFO 2"};
-const char *page_name(int p) { return PAGE_NAMES[pl_clampi(p, 0, NPAGES - 1)]; }
+static int8_t lfo_set PL_POOL;                       /* LFO: which of the four on each (0..3): the LFO key steps through them */
+int ui_lfo_set(void) { return lfo_set; }
+const char *page_name(int p)
+{
+    static char lfo_name_buf[8];
+    if (p == U.page && (p == PG_LFO || p == PG_LFO2)) {   /* the one on screen: its number */
+        pl_strncpy(lfo_name_buf, "LFO 1", sizeof lfo_name_buf);
+        lfo_name_buf[4] = (char)('1' + lfo_set);
+        return lfo_name_buf;
+    }
+    return PAGE_NAMES[pl_clampi(p, 0, NPAGES - 1)];
+}
 
 /* the page map, as on the Playdate: rows of step pages, sound pages, the mix and setup, the arrangement */
 const int8_t NAV_SLOT[16] = {
@@ -54,7 +65,7 @@ const char *nav_info(int slot)
     switch (NAV_SLOT[slot & 15]) {
     case PG_STEP: return "Length, ratchet, chance";
     case PG_PITCH: return "The note of each step";
-    case PG_LFO2: return "A second wave on each";
+    case PG_LFO2: return "Four waves on each";
     case PG_TRACK: return "Length, speed, slide";
     case PG_FILTER: return "Filters and envelopes";
     case PG_SYNTH: return "Shape the sounds";
@@ -117,8 +128,7 @@ const char *page_again(int p)
     case PG_SONG: return "SEQ again: Patterns, hold: fill";
     case PG_LIB: return "SAVE again: save";
     case PG_STEP: return "HOME again: Tracks";
-    case PG_LFO2: return "LFO again: LFO 1";
-    case PG_LFO: return "LFO again: LFO 2";
+    case PG_LFO2: case PG_LFO: return lfo_set == 3 ? "LFO again: LFO 1" : lfo_set == 2 ? "LFO again: LFO 4" : lfo_set == 1 ? "LFO again: LFO 3" : "LFO again: LFO 2";
     default: return "";
     }
 }
@@ -195,7 +205,7 @@ int ui_lfo_pick(void) { return lfo_pick; }
 int ui_lfo_sel(void)                                  /* (a track or drum key held: that one) */
 {
     int h = tracks_held(), d = parts_held();
-    return (h >= 0 ? h + 1 : d >= 0 ? LFO_DRUM + d : lfo_pick) + (U.page == PG_LFO2 ? NLFO : 0);
+    return (h >= 0 ? h + 1 : d >= 0 ? LFO_DRUM + d : lfo_pick) + lfo_set * NLFO;
 }
 int ui_on_lfo(void) { return U.page == PG_LFO || U.page == PG_LFO2; }
 
@@ -251,7 +261,7 @@ static void go_page(int p)
     if (p == PG_SONG) song_mode(1);
     else if (p == PG_PATTERN) song_mode(0);
     if (p != PG_PITCH) keys_on = 0;                   /* the keyboard belongs to PITCH */
-    if ((p == PG_LFO || p == PG_LFO2) && !ui_on_lfo()) lfo_pick = 0;   /* LFO: all tracks, until B S M D picks one */
+    if ((p == PG_LFO || p == PG_LFO2) && !ui_on_lfo()) { lfo_pick = 0; lfo_set = p == PG_LFO2; }   /* LFO: all tracks, until B S M D picks one */
     U.hdr_focus_t = now_ms;                           /* a cut; the header shows the new page's name, big, the pip glides */
     U.page = p;
     U.full_redraw = 1;
@@ -1701,7 +1711,10 @@ static void button_down(int b)
         if (ui_keys()) { keys_toggle_to(0); btn_used[B_SCL] = 1; }   /* out of the keyboard: a plain press, at once */
         else go_page(PG_PITCH);
         break;   /* again, released: the keyboard; held: it too */
-    case B_LFO: go_page(U.page == PG_LFO ? PG_LFO2 : PG_LFO); break;
+    case B_LFO:
+        if (ui_on_lfo()) { lfo_set = (int8_t)((lfo_set + 1) & 3); go_page(lfo_set & 1 ? PG_LFO2 : PG_LFO); }   /* LFO 1, 2, 3, 4, 1 */
+        else go_page(PG_LFO);
+        break;
     case B_ENV:
         if (ui_pattern_held() >= 0) {                /* PATTERNS, a pattern held: its kit to all */
             key_used[WHITE_KEY[ui_pattern_held()]] = 1;

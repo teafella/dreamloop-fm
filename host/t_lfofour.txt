@@ -1,0 +1,19 @@
+# four LFOs on each track: the LFO key steps LFO 1..4; each keeps its own target through a save
+wait 4600
+tap LFO
+turn K1 3
+shot l1
+tap LFO
+turn K1 4
+shot l2
+tap LFO
+turn K1 5
+shot l3
+tap LFO
+turn K1 6
+shot l4
+lfo
+tap LFO
+shot l1b
+songtrip
+lfo

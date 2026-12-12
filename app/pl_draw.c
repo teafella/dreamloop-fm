@@ -492,7 +492,7 @@ static void page_slots(kslot_t *k, char *cap, int capn, const char **hint)
         k[2].frac = l->rate / (float)(NLRATE - 1);
         slot_label(&k[0], "Target"); pl_strncpy(k[0].value, lfo_tgt_name(ui_lfo_sel(), l->tgt), 20); k[0].frac = lfo_tgt_pos(l->tgt) / (float)(NLTGT - 1);
         slot_label(&k[3], "Depth"); g_fmt(k[3].value, 20, "%+d", l->dep); k[3].frac = l->dep / 100.0f; k[3].bi = 1;
-        if (who) g_fmt(cap, capn, "LFO %s %s", U.page == PG_LFO2 ? "2" : "1", lfo_name(who)); else g_fmt(cap, capn, "LFO %s all tracks", U.page == PG_LFO2 ? "2" : "1");
+        if (who) g_fmt(cap, capn, "LFO %d %s", ui_lfo_set() + 1, lfo_name(who)); else g_fmt(cap, capn, "LFO %d all tracks", ui_lfo_set() + 1);
         break;
     }
     case PG_TRACK: {                                  /* TRACKS: the selected lane's length and speed */
@@ -1102,9 +1102,10 @@ static int pip_count(int p, int *at)
 {
     switch (p) {
     case PG_FX: case PG_DELAY: case PG_VERB: *at = U.page - PG_FX; return 3;
-    case PG_STEP: case PG_MIX: case PG_PATTERN: case PG_LFO: *at = 0; return 2;
+    case PG_LFO: case PG_LFO2: *at = ui_lfo_set(); return 4;
+    case PG_STEP: case PG_MIX: case PG_PATTERN: *at = 0; return 2;
     case PG_FILTER: case PG_ADSR: case PG_FILTER2: case PG_ENV2: *at = U.page - PG_FILTER; return 4;
-    case PG_TRACK: case PG_SETUP: case PG_SONG: case PG_LFO2: *at = 1; return 2;
+    case PG_TRACK: case PG_SETUP: case PG_SONG: *at = 1; return 2;
     case PG_SYNTH: {
         int n = lab_ncols(Q.cur, CH[Q.cur].last.snd & 3);
         *at = pl_mini(U.sub, n - 1);
@@ -2131,7 +2132,7 @@ static void draw_parts(int y, int tall, int tab_on)
         if (on) g_fill(x, py, PART_W - 1, h + 1, fg);
         g_caps_c(L, x + (PART_W - 1) / 2, py + (h + 1 - 5) / 2, 1, on ? bg : fg);
         if (snd_muted(TRK_PERC, k)) g_line(x + 1, py + h - 1, x + PART_W - 3, py + 1, on ? bg : fg);
-        if (ui_on_lfo() && S.lfo[LFO_DRUM + k + (U.page == PG_LFO2) * NLFO].tgt != LT_OFF && S.lfo[LFO_DRUM + k + (U.page == PG_LFO2) * NLFO].dep != 0)
+        if (ui_on_lfo() && S.lfo[LFO_DRUM + k + ui_lfo_set() * NLFO].tgt != LT_OFF && S.lfo[LFO_DRUM + k + ui_lfo_set() * NLFO].dep != 0)
             g_fill(x + 1, py + h / 2, 2, 2, on ? bg : fg);              /* its LFO is on */
         if (decay(trk_hit[TRK_PERC + k], 110.0f) * trk_lv[TRK_PERC + k] * MX.pmix[k].lev / 100.0f > 0.2f)
             g_fill(x + 1, py + 1, PART_W - 3, h - 1, C_XOR);

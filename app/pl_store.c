@@ -334,11 +334,19 @@ int store_song_encode(uint8_t *buf, int cap)
         w8(&w, 'E');
         for (i = 0; i < NTRK + 4; i++) w8(&w, mix_at(i)->dly);
     }
-    for (i = NLFO; i < NLFOS; i++)                 /* LFO 2, if any was touched */
+    for (i = NLFO; i < 2 * NLFO; i++)              /* LFO 2, if any was touched */
+        if (S.lfo[i].shape != LS_SINE || S.lfo[i].rate != 4 || S.lfo[i].tgt != LT_OFF || S.lfo[i].dep != 50) break;
+    if (i < 2 * NLFO) {
+        w8(&w, 'G');
+        for (i = NLFO; i < 2 * NLFO; i++) {
+            w8(&w, S.lfo[i].shape); w8(&w, S.lfo[i].rate); w8(&w, S.lfo[i].tgt); w8(&w, (uint8_t)S.lfo[i].dep);
+        }
+    }
+    for (i = 2 * NLFO; i < NLFOS; i++)             /* LFO 3 and 4, if any was touched */
         if (S.lfo[i].shape != LS_SINE || S.lfo[i].rate != 4 || S.lfo[i].tgt != LT_OFF || S.lfo[i].dep != 50) break;
     if (i < NLFOS) {
-        w8(&w, 'G');
-        for (i = NLFO; i < NLFOS; i++) {
+        w8(&w, 'H');
+        for (i = 2 * NLFO; i < NLFOS; i++) {
             w8(&w, S.lfo[i].shape); w8(&w, S.lfo[i].rate); w8(&w, S.lfo[i].tgt); w8(&w, (uint8_t)S.lfo[i].dep);
         }
     }
@@ -581,7 +589,11 @@ int store_song_decode(const uint8_t *buf, int len)
         }
         if (!r.bad && r.at + 1 + NLFO * 4 <= len && buf[r.at] == 'G') {   /* LFO 2 (else: off) */
             r.at++;
-            for (i = NLFO; i < NLFOS; i++) get_lfo(&r, i);
+            for (i = NLFO; i < 2 * NLFO; i++) get_lfo(&r, i);
+        }
+        if (!r.bad && r.at + 1 + 2 * NLFO * 4 <= len && buf[r.at] == 'H') {   /* LFO 3 and 4 (else: off) */
+            r.at++;
+            for (i = 2 * NLFO; i < NLFOS; i++) get_lfo(&r, i);
         }
         if (!r.bad && r.at + 1 <= len && buf[r.at] == 'P') {   /* the parameter locks */
             r.at++;

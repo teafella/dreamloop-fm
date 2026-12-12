@@ -8,7 +8,7 @@ DreamLoop FM is [Sleepy Circuits](https://github.com/teafella/dreamloop-fm)' for
 firmware still calls itself PlayLoop FM in its version string, files and package names; the boot screen is DreamLoop's.
 
 What you get: seven lanes of 16 steps (bass, synth, melody and four drums), 24 Plaits engines, the Hortator drum
-engines, LXR drums, four synth machines, a filter and two envelopes on every sound, two LFOs, per-step parameter locks,
+engines, LXR drums, four synth machines, a filter and two envelopes on every sound, four LFOs on every track, per-step parameter locks,
 16 punch-in effects, a delay and a reverb with pages of their own, per-pattern mixes, a song list, a pattern dice with
 a dozen styles, a keyboard, a Launchpad / monome mode and a library of 16 songs in the FM-1's flash. Graphics are 1-bit
 like on the Playdate, redrawn for the 240 × 240 display, with a selectable palette (Playdate, Paper, Night, Amber,
@@ -28,8 +28,8 @@ Everything below is in this fork and not in upstream 2.1.1 (the full list, newes
 - **Seven lanes: B S M and four drums** (D-K, D-S, D-H, D-P), each with its own steps, length, speed and sound.
 - **Voices:** ANALOG, TRX and EFM (Hortator's synthesized engines), all 24 PLAITS engines, LXR drums, and a four-machine
   SYNTH voice (DUAL, PULSE, TONE, BITS) that plays notes.
-- **Two filters, two envelopes** on every sound (ENV: filter 1, ADSR, filter 2, ENV 2 with a destination), two LFOs
-  reaching every sound setting, a slide per lane, nudge a step an eighth at a time.
+- **Two filters, two envelopes** on every sound (ENV: filter 1, ADSR, filter 2, ENV 2 with a destination), four LFOs
+  on each track reaching every sound setting, a slide per lane, nudge a step an eighth at a time.
 - **Per-step parameter locks** (64 per pattern), **sub-sequences** (which passes a step plays on), a kit per pattern.
 - **Song mode is a list** of up to 99 rows: pattern, repeats and its own mutes.
 - **Every pattern has its own mix**; sends per track and drum, and ALGORITHM as the level of whatever is picked.
@@ -97,7 +97,7 @@ OCT- / OCT+ walk them, or hold HOME for the overview.
 | **Steps (HOME)** | the 16 steps; hold a step: trigger length (KNOB 1), ratchet, chance, sub-sequence (◆ plays, _ rests, 2 to 4 passes), nudge with OCT- / OCT+. HOME again: **Tracks**, all seven lanes a row each: KNOB 1 length, 2 speed (×2, ×1, ½ …), 3 slide, 4 swing |
 | **Sound / Synth** | KNOB 1 VOICE, KNOB 2 the engine or type of it, then the voice's knobs (see Voices) |
 | **ENV** | Filter 1 (cutoff, resonance, type, envelope amount, with its curve), then the ADSR envelope, then Filter 2, then ENV 2 (attack, decay, depth, destination). Hold ENV: another preset for this sound |
-| **LFO** | LFO 1; again LFO 2. KNOB 1 target, then shape, rate, depth. D's drums each have their own: hold a drum key and turn. Targets reach every sound setting, the sends and the punch-ins |
+| **LFO** | LFO 1; again LFO 2, 3, 4 (four on every track). KNOB 1 target, then shape, rate, depth. D's drums each have their own: hold a drum key and turn. Targets reach every sound setting, the sends and the punch-ins |
 | **EDIT** | the voice's own parameters, a scope above the knobs. Tap EDIT for the next page, or hold EDIT and turn a knob to go either way |
 | **ARP / Random** | the pattern dice (below) |
 | **FX** | punch-ins. FX again: **Delay** (time, feedback, tone, send). FX again: **Reverb** (amount, decay, tone, send). B S M D and K S H P pick whose send KNOB 4 turns |

@@ -22,6 +22,7 @@ void ui_shown_sound(sound_t *v, int *len);   /* FILTER, ADSR: the sound (a held 
 int ui_on_lfo(void);                     /* LFO 1 or 2 */
 int ui_lock_slot(int k, char *label, char *value, float *frac, int *bipolar, int *locked);   /* a held step's knob k (0: no such view) */
 int ui_mix_sel(void);                    /* MIX: 0 the sum, 1..4 B S M D, 5..8 the drum */
+int ui_lfo_set(void);                    /* LFO: which of the four on each, 0..3 */
 int ui_lfo_sel(void);                    /* LFO: the one the knobs set, 0 all tracks, 1..4 K S H P */
 int ui_lfo_pick(void);                   /* LFO: the one picked with K S H P (0: none, all tracks) */                   /* TRACKS: the track whose pad is held, -1 none */
 
