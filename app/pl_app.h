@@ -96,6 +96,10 @@ enum { FX_REP, FX_ROLL, FX_HALF, FX_SKIP,
 typedef struct { uint16_t mask; uint8_t amt[NFX]; } fxstep_t;   /* a recorded lane step: amounts 0..255 */
 /* TAPE's brake plays the capture, falling behind by half the brake's time: past 1.16 s it would run off the
  * 0.58 s buffer (a jump back to full speed). Its crank stops at 1.1 s; the amounts keep their meaning below that */
+#define ECHO_N 8                          /* ECHO's note values (FXDEF); below the middle: ECHO_MS0 .. ECHO_MS1 ms */
+#define ECHO_MS0 10.0f
+#define ECHO_MS1 900.0f
+static inline float echo_amt(int i) { return 0.5f + ((float)i + 0.5f) / (2.0f * ECHO_N); }   /* note value i */
 static inline float fx_amt_max(int k) { return k == FX_TAPE ? (1.1f - 0.1f) / (2.0f - 0.1f) : 1.0f; }
 
 /* a parameter lock: one step's own offset on a value of its sound (or the sound it plays instead) */
@@ -163,7 +167,7 @@ typedef struct {
 } mix_t;
 
 typedef struct {                         /* the DELAY and REVERB pages (song-wide) */
-    uint8_t dfb, dtone;                  /* the delay: feedback 0..95 %, tone 0..100 */
+    uint8_t dfb, dtone;                  /* the delay: feedback 0..95 %, tone 0..100 (50 middle) */
     uint8_t vdec, vtone;                 /* the reverb: decay 0 AUTO (with its amount) or 1..100, tone 0..100 */
 } space_t;
 #define DFB_MAX 95
@@ -328,6 +332,7 @@ uint32_t seq_swing_of(uint32_t tick);    /* how late that tick plays, samples */
 float fx_value(int k);                   /* held: live position, else recorded or live */
 float fx_value_of(int k, float a);
 int fx_list_index(int k, float a);
+void echo_turn(int d);                   /* the DELAY page's TIME: a note value a click, or free time */
 void fx_text(int k, char *buf, int cap);
 int fx_bend(int k, float delta);         /* move an effect's macro; 1 = a list value changed */
 uint16_t fx_engine_mask(uint16_t bits);

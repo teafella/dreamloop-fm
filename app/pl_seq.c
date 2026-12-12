@@ -174,6 +174,7 @@ void seq_lock_step(int step) { lk_step = (int8_t)step; }
 int fx_list_index(int k, float a)
 {
     const fxdef_t *d = &FXDEF[k];
+    if (k == FX_ECHO) a = (a - 0.5f) * 2.0f;
     return pl_clampi((int)(a * d->nlist), 0, d->nlist - 1);
 }
 
@@ -181,6 +182,8 @@ float fx_value_of(int k, float a)
 {
     const fxdef_t *d = &FXDEF[k];
     if (a > fx_amt_max(k)) a = fx_amt_max(k);   /* (a song or a lane from before may hold more) */
+    if (k == FX_ECHO && a < 0.5f)                /* free time: minus its ms */
+        return -ECHO_MS0 * pl_powf(ECHO_MS1 / ECHO_MS0, (0.5f - pl_maxf(a, 0.0f)) * 2.0f);
     if (d->kind == 0) return d->list[fx_list_index(k, a)];
     if (d->kind == 2) return d->lo * pl_powf(d->hi / d->lo, a);
     return d->lo + a * (d->hi - d->lo);
@@ -198,6 +201,7 @@ static float fx_default_amt(int k)
     if (d->kind == 0) {
         int idx = 0;
         for (i = 0; i < d->nlist; i++) if (d->list[i] == d->def) idx = i;
+        if (k == FX_ECHO) return echo_amt(idx);
         return ((float)idx + 0.5f) / (float)d->nlist;
     }
     if (d->kind == 2) return pl_log2f(d->def / d->lo) / pl_log2f(d->hi / d->lo);
@@ -209,6 +213,7 @@ void fx_text(int k, char *buf, int cap)
     const fxdef_t *d = &FXDEF[k];
     float a = Q.fx_live[k] ? S.fxamt[k] : Q.fx_use[k], v = fx_value_of(k, a);
     char t[16];
+    if (k == FX_ECHO && v < 0.0f) { g_fmt(buf, cap, "%dms", (int)(0.5f - v)); return; }
     if (d->txt) { pl_strncpy(buf, d->txt[fx_list_index(k, a)], (size_t)cap); return; }
     if (d->bi) {                         /* filter: low pass left of the middle, high pass right */
         if (v < -4.0f) g_fmt(buf, cap, "low %d", (int)(-v));
@@ -233,6 +238,19 @@ int fx_bend(int k, float delta)
     float before = fx_value_of(k, S.fxamt[k]);
     S.fxamt[k] = pl_clampf(pl_minf(S.fxamt[k], fx_amt_max(k)) + delta, 0.0f, fx_amt_max(k));
     return FXDEF[k].kind == 0 && fx_value_of(k, S.fxamt[k]) != before;
+}
+
+void echo_turn(int d)
+{
+    float a = S.fxamt[FX_ECHO];
+    if (a >= 0.5f) {                     /* a note value a click; left of the shortest, free time */
+        const int i = fx_list_index(FX_ECHO, a) + (d > 0 ? 1 : -1);
+        a = i < 0 ? 0.5f - 1.0f / 255.0f : echo_amt(pl_mini(i, ECHO_N - 1));
+    } else {
+        a += (float)((d > 1 || d < -1) ? d * 4 : d) / 128.0f;
+        if (a >= 0.5f) a = echo_amt(0);
+    }
+    S.fxamt[FX_ECHO] = pl_clampf(a, 0.0f, 1.0f);
 }
 
 uint16_t fx_engine_mask(uint16_t bits)
@@ -528,10 +546,11 @@ void mix_send(void)
     float v = (float)S.mix.vol / 80.0f;
     int c;
     eng_set_mix(v > 0.0f ? pl_powf(v, 1.6f) : 0.0f, S.mix.comp / 100.0f, S.mix.drive / 100.0f, (float)mix_verb() / 100.0f);
-    {   /* tone 50: the filters as they were */
-        const float d = (float)((int)S.space.dtone - 50);
-        eng_set_space((float)S.space.dfb / 100.0f, 0.4f + d * (d < 0.0f ? 0.007f : 0.0116f),
-                      S.space.vdec ? verb_rt(S.space.vdec, mix_verb() < 0) : 0.0f, (float)((int)S.space.vtone - 50) * 0.008f);
+    {   /* Tone, a DJ filter in the loops: the middle as they were, left darker, right opens up and cuts the lows */
+        const float d = (float)((int)S.space.dtone - 50), vt = (float)((int)S.space.vtone - 50);
+        const float dh = d > 0.0f ? d * d / 2500.0f : 0.0f, vh = vt > 0.0f ? vt * vt / 2500.0f : 0.0f;
+        eng_set_space((float)S.space.dfb / 100.0f, 0.4f + d * (d < 0.0f ? 0.007f : 0.0116f), 0.3f * dh,
+                      S.space.vdec ? verb_rt(S.space.vdec, mix_verb() < 0) : 0.0f, vt * 0.008f, 0.35f * vh);
     }
     for (c = 0; c < NTRK; c++) {
         const tmix_t *t = &MX.tmix[c];
@@ -1378,6 +1397,6 @@ void seq_apply_fx(void)
     eng_set_filter(((bits >> FX_FILTER) & 1u) ? fx_now(FX_FILTER, 0) / 100.0f : 0.0f);
     eng_set_tempo((float)S.bpm);
     eng_set_fx_values(fx_now(FX_CRUSH, 1) / 100.0f, fx_value(FX_TAPE), (int)fx_value(FX_REV),
-                      fx_now(FX_FUZZ, 2) / 100.0f, (int)fx_value(FX_ECHO), fx_value(FX_SPEW) / 100.0f,
+                      fx_now(FX_FUZZ, 2) / 100.0f, fx_value(FX_ECHO), fx_value(FX_SPEW) / 100.0f,
                       fx_now(FX_RING, 3), (int)fx_value(FX_SWEEP), Q.next_sample, seq_step_samples());
 }

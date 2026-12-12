@@ -172,7 +172,9 @@ const char *const LAB_COLNAME_S[3] = {"OSC", "MORE", "OUT"};
 static const float L_REP[] = {1, 2, 3, 4, 6, 8};
 static const float L_ROLL[] = {1, 2, 3, 4, 6};
 static const float L_REV[] = {1, 2, 4, 8, 16};
-static const float L_ECHO[] = {1, 2, 3, 4, 6};
+/* ECHO's amount is bipolar: from the middle up, these note values (in 16ths); from the middle down, free time */
+static const float L_ECHO[] = {1, 4.0f / 3.0f, 1.5f, 2, 8.0f / 3.0f, 3, 4, 6};
+static const char *const T_ECHO[] = {"1/16", "1/8T", "1/16.", "1/8", "1/4T", "1/8.", "1/4", "1/4."};
 static const float L_SWEEP[] = {32, 16, 8, 4, 2};
 static const char *const T_SWEEP[] = {"2 bar", "1 bar", "1/2", "1/4", "1/8"};
 const fxdef_t FXDEF[NFX] = {
@@ -183,7 +185,7 @@ const fxdef_t FXDEF[NFX] = {
     {"SKIP", "chance",    1, 10, 100, 0, 0, 0, "%", 0, 0, 0, 50, 0},
     {"REVERSE", "length", 0, 0, 0, L_REV, 5, 0, "/16", 0, 0, 0, 4, FXE_REV},
     {"TAPE", "brake",     1, 0.1f, 2.0f, 0, 0, 0, "s", 0, 0, 1, 0.6f, FXE_TAPE},
-    {"ECHO", "time",      0, 0, 0, L_ECHO, 5, 0, "/16", 0, 0, 0, 3, FXE_ECHO},
+    {"ECHO", "time",      0, 0, 0, L_ECHO, ECHO_N, T_ECHO, "", 0, 0, 0, 3, FXE_ECHO},
     {"SPEW", "feedback",  1, 0, 125, 0, 0, 0, "%", 0, 0, 0, 90, FXE_SPEW},   /* 1.1: replaces GATE */
     {"FILTER", "cutoff",  1, -100, 100, 0, 0, 0, "", 1, 0, 0, -60, 0},
     {"SWEEP", "rate",     0, 0, 0, L_SWEEP, 5, T_SWEEP, "", 0, 0, 0, 8, FXE_SWEEP},

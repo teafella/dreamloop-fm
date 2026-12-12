@@ -400,6 +400,7 @@ int store_song_encode(uint8_t *buf, int cap)
         w8(&w, 'T');
         w8(&w, S.space.dfb); w8(&w, S.space.dtone); w8(&w, S.space.vdec); w8(&w, S.space.vtone);
     }
+    w8(&w, 'E');                                   /* ECHO's amounts are the bipolar ones */
     return w.bad ? -1 : w.n;
 }
 
@@ -475,6 +476,24 @@ static sound_t sound_at(const uint8_t *buf, int len, int at)
     if (r8(&r) == 1) return lab_factory(r8(&r));
     read_sound(&r, &v);
     return v;
+}
+
+/* a song from before ECHO's time was bipolar: its five values (1 2 3 4 6 /16), the same ones now */
+static float echo_old(float a)
+{
+    static const uint8_t AT[5] = {0, 3, 5, 6, 7};
+    return echo_amt(AT[pl_clampi((int)(a * 5.0f), 0, 4)]);
+}
+
+static void echo_upgrade(void)
+{
+    int n, s;
+    S.fxamt[FX_ECHO] = echo_old(S.fxamt[FX_ECHO]);
+    for (n = 0; n < SLOTS; n++)
+        for (s = 0; s < STEPS; s++) {
+            fxstep_t *f = &S.pat[n].fx[s];
+            if ((f->mask >> FX_ECHO) & 1u) f->amt[FX_ECHO] = (uint8_t)(echo_old(f->amt[FX_ECHO] / 255.0f) * 255.0f + 0.5f);
+        }
 }
 
 int store_song_decode(const uint8_t *buf, int len)
@@ -661,6 +680,7 @@ int store_song_decode(const uint8_t *buf, int len)
         S.space.dfb = (uint8_t)pl_clampi(r8(&r), 0, DFB_MAX); S.space.dtone = (uint8_t)pl_clampi(r8(&r), 0, 100);
         S.space.vdec = (uint8_t)pl_clampi(r8(&r), 0, 100); S.space.vtone = (uint8_t)pl_clampi(r8(&r), 0, 100);
     }
+    if (!(r.at < len && buf[r.at] == 'E')) echo_upgrade();
     return r.bad ? -1 : 0;
 }
 

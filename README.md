@@ -111,8 +111,10 @@ MORPH. The knobs bend the effects live; with REC they are recorded into the effe
 (TAPE's brake up to 1.1 s) and take the reverb tail with them.
 
 **Delay and reverb pages.** One delay line serves both the Delay page and the ECHO punch-in, so time, feedback and tone
-shape ECHO too. Feedback runs 0–95 %, tone is a low-pass in the repeats. Reverb DECAY is AUTO (follows the amount) or
-set by hand (ROOM 0.3 to 6 s, SPACE 2 to 25 s); TONE is the damping. Sends stay per pattern; time, feedback, decay and
+shape ECHO too. TIME from the middle right is a note value (1/16, 1/8T,
+1/16., 1/8, 1/4T, 1/8., 1/4, 1/4.), from the middle left free time, 10 to 900 ms. Feedback runs 0–95 %, Tone is a DJ filter in the repeats: left of the middle darker
+(LP), right brighter and thinner (HP). Reverb DECAY is AUTO (follows the amount) or
+set by hand (ROOM 0.3 to 6 s, SPACE 2 to 25 s); TONE is the same filter in the tail. Sends stay per pattern; time, feedback, decay and
 tones are the song's. A song saved before these pages sounds the same.
 
 **Song mode is a list.** Each row is a pattern, how many times it plays (1 to 16) and its own mutes, up to 99 rows.

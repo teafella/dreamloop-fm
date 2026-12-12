@@ -1247,7 +1247,8 @@ static void voice_render(voice_t *v, float *L, float *R, float *vtmp, int n)
 
 static volatile int fx_mask;
 static volatile float fx_filter, fx_crush = 0.18f, fx_tape_sec = 0.6f, fx_fuzz = 0.5f;
-static volatile int fx_rev_div = 4, fx_echo_div = 3, fx_swp_div = 8;
+static volatile int fx_rev_div = 4, fx_swp_div = 8;
+static volatile float fx_echo_div = 3.0f;          /* the echo: in 16ths, or minus its free time in ms */
 static volatile float fx_spew_fb = 0.9f;          /* spew: loop feedback, past 1 it sings by itself */
 static volatile float fx_ring_hz = 220.0f, fx_step = 5512.5f;
 static volatile uint32_t fx_anchor;
@@ -1317,6 +1318,8 @@ static uint32_t ec_d PL_POOL, ec_o PL_POOL;          /* the delay now, and the o
 static float ec_x PL_POOL;                           /* the fade: 0..1 (1: none) */
 /* the DELAY and REVERB pages (eng_set_space; set at init, the pool is not) */
 static volatile float ec_fb PL_POOL, ec_tc PL_POOL;  /* the echo: feedback, its loop low-pass */
+static volatile float ec_hc PL_POOL, rv_hc PL_POOL;  /* Tone right of the middle: a high-pass in each loop (0: off) */
+static float ec_hz;
 static volatile float rv_rt PL_POOL, rv_tone PL_POOL; /* the reverb: RT60 in s (0: with the amount), damping +- */
 #define EC_MONO 0.45f   /* a long time (no room for the right tap): the repeat on both sides, each from one
                         * line. As loud as the ping-pong (2.0.0: about 5 dB louder above 3/16 at 120 BPM) */
@@ -1373,7 +1376,7 @@ static const int rv_len[RV_N] = {1031, 1327, 1523, 1801};       /* at 22.05 kHz:
 static int16_t rv_line[RV_N][RV_MAX] PL_POOL;   /* 16 bit, x RV_SCALE: 14 KB */
 #define RV_SCALE 16384.0f
 static int rv_pos[RV_N];
-static float rv_lp[RV_N], rv_g[RV_N];
+static float rv_lp[RV_N], rv_g[RV_N], rv_hz[RV_N];
 #define AP1 142
 #define AP2 107
 static float rv_ap1[AP1], rv_ap2[AP2];
@@ -1441,7 +1444,7 @@ static void panic_reset(void)
     hort_reset();
     lxr_reset();
     fz_m = rg_m = rg_s = 0.0f; rg_c = 1.0f;
-    pl_memset(ec_buf, 0, sizeof ec_buf); ec_lp = 0.0f;
+    pl_memset(ec_buf, 0, sizeof ec_buf); ec_lp = ec_hz = 0.0f;
     pl_memset(sp_buf, 0, sizeof sp_buf);
     sp_lp = sp_hp = sp_acc = sp_pv = sp_ov = sp_send = sp_fb = sp_s = 0.0f; sp_c = 1.0f; sp_ph = 0;
     pl_memset(cap, 0, sizeof cap);
@@ -1449,7 +1452,7 @@ static void panic_reset(void)
     duck = 1.0f; cr_l = cr_r = 0.0f; filt_sm = 0.0f;
     fic1l = fic2l = fic1r = fic2r = 0.0f;
     pl_memset(rv_line, 0, sizeof rv_line); pl_memset(rv_ap1, 0, sizeof rv_ap1); pl_memset(rv_ap2, 0, sizeof rv_ap2);
-    pl_memset(rv_lp, 0, sizeof rv_lp);
+    pl_memset(rv_lp, 0, sizeof rv_lp); pl_memset(rv_hz, 0, sizeof rv_hz);
     rv_sm = rv_hp = rv_hpx = rv_acc = rv_l0 = rv_r0 = rv_l1 = rv_r1 = 0.0f;
     c_env = 0.0f; c_gain = c_target = 1.0f;
     /* one NaN left in any of these would be back in the next block, for good */
@@ -2160,9 +2163,11 @@ static void render_block(float *outl, float *outr, int n)
 
     if ((mask & FXE_ECHO) || dly_fed || ec_quiet < ECN) {   /* echo: ping-pong, rings out on its own */
         int send = (mask & FXE_ECHO) != 0;
-        int ediv = fx_echo_div < 1 ? 1 : fx_echo_div;
-        uint32_t tgt = pl_f2u((float)ediv * step), w = ec_w;
+        const float ediv = fx_echo_div;
+        uint32_t tgt = pl_f2u(ediv < 0.0f ? -0.001f * SR * ediv : ediv * step), w = ec_w;
         float lp = ec_lp, pk = 0.0f, sg = send ? 0.5f : 0.0f, x = ec_x;
+        const float ehc = ec_hc;
+        float hz = ehc > 0.0f ? ec_hz : 0.0f;
         const float efb = ec_fb, efb2 = efb * efb, etc = ec_tc;   /* (ping-pong: a round is two repeats) */
         if (tgt > ECN - 2u) tgt = ECN - 2u;
         if (tgt < 1u) tgt = 1u;
@@ -2192,7 +2197,8 @@ static void render_block(float *outl, float *outr, int n)
                 x += 1.0f / 1024.0f;
             }
             lp += etc * (fb - lp);
-            wv = (L[i] + R[i]) * sg + dk_bus[i] * 0.5f + lp;   /* (the punch-in, and the tracks' sends) */
+            wv = (L[i] + R[i]) * sg + dk_bus[i] * 0.5f + (lp - hz);   /* (the punch-in, and the tracks' sends) */
+            hz += ehc * (lp - hz);
             q = wv * EC_SCALE;
             q = q > 32767.0f ? 32767.0f : (q < -32767.0f ? -32767.0f : q);
             ec_buf[w] = (int16_t)q;
@@ -2201,9 +2207,9 @@ static void render_block(float *outl, float *outr, int n)
             L[i] += yd * 0.7f;
             R[i] += yr * 0.7f;
         }
-        ec_w = w; ec_lp = lp; ec_x = x > 1.0f ? 1.0f : x;
+        ec_w = w; ec_lp = lp; ec_hz = hz; ec_x = x > 1.0f ? 1.0f : x;
         if (pk < 0.0002f && !send) {
-            if (ec_quiet < ECN && ec_quiet + (uint32_t)n >= ECN) { pl_memset(ec_buf, 0, sizeof ec_buf); ec_lp = 0.0f; }   /* once */
+            if (ec_quiet < ECN && ec_quiet + (uint32_t)n >= ECN) { pl_memset(ec_buf, 0, sizeof ec_buf); ec_lp = ec_hz = 0.0f; }   /* once */
             if (ec_quiet < ECN) ec_quiet += (uint32_t)n;
         } else ec_quiet = 0;
     }
@@ -2357,6 +2363,7 @@ static void render_block(float *outl, float *outr, int n)
             pl_memset(rv_ap1, 0, sizeof rv_ap1);
             pl_memset(rv_ap2, 0, sizeof rv_ap2);
             pl_memset(rv_lp, 0, sizeof rv_lp);
+            pl_memset(rv_hz, 0, sizeof rv_hz);
             l0 = r0 = l1 = r1 = acc = hp = hpx = lpi = h2 = h2x = 0.0f;
             ph = 0;
             rv_mode = 1 + space;
@@ -2386,6 +2393,7 @@ static void render_block(float *outl, float *outr, int n)
         } else {
             for (j = 0; j < RV_N; j++) { io[j] = 0; fr[j] = 1.0f; }
         }
+        const float vhc = rv_hc;
         dry = 1.0f - 0.5f * sm * sm;               /* SPACE full: the dry signal 6 dB down */
         for (i = 0; i < n; i++) {
             float src = sends ? vk[i] : L[i] + R[i];   /* all sends full: the bus as before (with its effects) */
@@ -2416,7 +2424,8 @@ static void render_block(float *outl, float *outr, int n)
                     b2 = a2 + 1; if (b2 >= rv_len[j]) b2 -= rv_len[j];
                     o = ((float)rv_line[j][a2] + ((float)rv_line[j][b2] - (float)rv_line[j][a2]) * (1.0f - fr[j])) * (1.0f / RV_SCALE);
                     rv_lp[j] += damp * (o - rv_lp[j]);    /* damping: the tail darkens */
-                    d[j] = rv_lp[j];
+                    d[j] = rv_lp[j] - rv_hz[j];
+                    rv_hz[j] = vhc > 0.0f ? rv_hz[j] + vhc * (rv_lp[j] - rv_hz[j]) : 0.0f;
                     s += d[j];
                 }
                 s *= 0.5f;                         /* Householder: y = d - (2/N) sum(d) */
@@ -2721,7 +2730,7 @@ void eng_init(float sample_rate)
     INV_SR = 1.0f / SR;
     hort_reset();                    /* (the engines' shared buffer is not zeroed at start) */
     lxr_reset();
-    eng_set_space(0.55f, 0.4f, 0.0f, 0.0f);
+    eng_set_space(0.55f, 0.4f, 0.0f, 0.0f, 0.0f, 0.0f);
     pl_memset(rv_mph, 0, sizeof rv_mph); rv_mode = 0; rv_lpi = rv_h2 = rv_h2x = 0.0f;   /* (the pool is not set) */
     dr_pl = dr_pr = dr_ql = dr_qr = c_hl = c_hxl = c_hr = c_hxr = 0.0f;
     rv_set_decay(0.0f, 0);
@@ -2791,7 +2800,7 @@ void eng_set_tempo(float bpm) { fx_tempo = bpm; }
 void eng_set_capture(int on) { cap_on = on != 0; }
 void eng_set_sync_out(int on) { sync_on = on != 0; }
 int eng_sync_out(void) { return sync_on; }
-void eng_set_fx_values(float crush01, float tape_sec, int rev_16ths, float fuzz01, int echo_16ths,
+void eng_set_fx_values(float crush01, float tape_sec, int rev_16ths, float fuzz01, float echo_16ths,
                        float spew_fb, float ring_hz, int sweep_16ths, uint32_t anchor, float samples_per_16th)
 {
     fx_crush = crush01; fx_tape_sec = tape_sec; fx_rev_div = rev_16ths; fx_fuzz = fuzz01;
@@ -2807,8 +2816,9 @@ void eng_set_track(int ch, float gain, float pan, float drive01, float send01)
     tk_send[ch] = (uint8_t)(pl_clampf(send01, 0.0f, 1.0f) * 255.0f + 0.5f);
 }
 
-void eng_set_space(float dly_fb, float dly_lp, float verb_rt, float verb_tone)
+void eng_set_space(float dly_fb, float dly_lp, float dly_hp, float verb_rt, float verb_tone, float verb_hp)
 {
+    ec_hc = pl_clampf(dly_hp, 0.0f, 0.5f); rv_hc = pl_clampf(verb_hp, 0.0f, 0.5f);
     ec_fb = pl_clampf(dly_fb, 0.0f, 0.95f); ec_tc = pl_clampf(dly_lp, 0.02f, 1.0f);
     rv_rt = pl_clampf(verb_rt, 0.0f, 30.0f); rv_tone = pl_clampf(verb_tone, -0.5f, 0.5f);
 }

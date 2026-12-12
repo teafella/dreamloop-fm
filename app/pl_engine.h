@@ -95,13 +95,13 @@ void eng_set_fx(int mask);
 void eng_set_filter(float f);
 void eng_set_tempo(float bpm);
 void eng_set_capture(int on);
-void eng_set_fx_values(float crush01, float tape_sec, int rev_16ths, float fuzz01, int echo_16ths,
+void eng_set_fx_values(float crush01, float tape_sec, int rev_16ths, float fuzz01, float echo_16ths,
                        float spew_fb01, float ring_hz, int sweep_16ths, uint32_t anchor, float samples_per_16th);
 void eng_set_mix(float vol_gain, float comp01, float drive01, float verb01);
 void eng_set_track(int ch, float gain, float pan, float drive01, float send01);   /* the track mixer: level as a
                                                    gain, pan -1..1, its own drive, its reverb send */
 void eng_set_delay_send(int ch, float send01);   /* a track's send into the echo (the punch-in's, at its time) */
-void eng_set_space(float dly_fb, float dly_lp, float verb_rt, float verb_tone);   /* the echo's feedback and loop
+void eng_set_space(float dly_fb, float dly_lp, float dly_hp, float verb_rt, float verb_tone, float verb_hp);   /* the echo's feedback and loop
                                                    low-pass, the reverb's RT60 (0: with its amount) and what is added to its damping */
 void eng_track_peaks(float *p);                    /* ENG_NCH peaks since the last call (after level and pan) */
 void eng_set_master_split(int on);                 /* 1: eng_render leaves the MASTER pot out (the platform applies eng_master_now() after its USB tap) */

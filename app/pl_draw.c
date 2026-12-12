@@ -396,6 +396,12 @@ static const char *const *lfo_tgt_icon(int n, int t)
 
 typedef struct { char label[16]; char value[20]; float frac; int bi, empty, locked; } kslot_t;
 
+static void fx_bar(kslot_t *s, int k)    /* an effect's amount as a bar (ECHO: from the middle) */
+{
+    s->bi = k == FX_ECHO;
+    s->frac = s->bi ? pl_clampf((S.fxamt[k] - 0.5f) * 2.0f, -1.0f, 1.0f) : fx_frac(k);
+}
+
 static void slot_label(kslot_t *k, const char *l) { pl_strncpy(k->label, l, sizeof k->label); sentence(k->label); }
 
 static void fill_step_slots(kslot_t *k, char *cap, int capn)
@@ -570,7 +576,7 @@ static void page_slots(kslot_t *k, char *cap, int capn, const char **hint)
         slot_label(&k[3], FXDEF[fx].label);
         fx_text(fx, k[3].value, 20);
         upcase(k[3].value);
-        k[3].frac = fx_frac(fx);
+        fx_bar(&k[3], fx);
         pl_strncpy(cap, ui_rec_armed() ? (Q.erasing ? "Erasing the lane" : "REC: hold effects") : "Hold keys for effects",
                    (size_t)capn);
         *hint = "C: clear lane";
@@ -592,14 +598,15 @@ static void page_slots(kslot_t *k, char *cap, int capn, const char **hint)
             slot_label(&k[0], "Time");
             fx_text(FX_ECHO, k[0].value, 20);
             upcase(k[0].value);
-            k[0].frac = fx_frac(FX_ECHO);
+            fx_bar(&k[0], FX_ECHO);
             slot_label(&k[1], "Feedback");
             g_fmt(k[1].value, 20, "%d%%", S.space.dfb);
             k[1].frac = S.space.dfb / (float)DFB_MAX;
         }
         slot_label(&k[2], "Tone");
-        g_itoa(tone, k[2].value);
-        k[2].frac = tone / 100.0f;
+        if (tone == 50) pl_strncpy(k[2].value, "0", 20);
+        else g_fmt(k[2].value, 20, "%s %d", tone < 50 ? "LP" : "HP", tone < 50 ? (50 - tone) * 2 : (tone - 50) * 2);
+        k[2].frac = (tone - 50) / 50.0f; k[2].bi = 1;
         slot_label(&k[3], "Send");
         if (send) g_fmt(k[3].value, 20, "%d%%", send); else pl_strncpy(k[3].value, "OFF", 20);
         k[3].frac = send / 100.0f;
@@ -714,7 +721,7 @@ static void page_slots(kslot_t *k, char *cap, int capn, const char **hint)
             slot_label(&k[3], FXDEF[fx].label);
             fx_text(fx, k[3].value, 20);
             upcase(k[3].value);
-            k[3].frac = fx_frac(fx);
+            fx_bar(&k[3], fx);
         }
     }
 }

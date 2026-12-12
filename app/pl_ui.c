@@ -843,7 +843,7 @@ static void knob(int k, int d)
     case PG_DELAY: case PG_VERB: {                   /* KNOB 1..3 the effect, KNOB 4 what is picked sends into it */
         const int verb = U.page == PG_VERB, step = (d > 1 || d < -1) ? d * 4 : d * 2;
         if (k == 3) send_turn(d, verb);
-        else if (!verb && k == 0) fx_bend(FX_ECHO, (float)d / 24.0f);   /* (the punch-in's time) */
+        else if (!verb && k == 0) echo_turn(d);                  /* (the punch-in's time) */
         else if (!verb && k == 1) S.space.dfb = (uint8_t)pl_clampi(S.space.dfb + step, 0, DFB_MAX);
         else if (!verb) S.space.dtone = (uint8_t)pl_clampi(S.space.dtone + step, 0, 100);
         else if (k == 0) verb_turn(step);
