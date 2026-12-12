@@ -4,6 +4,12 @@ Newest first.
 
 ## Next
 
+- **From upstream PlayLoop FM (merged):** MELODY is now an IDM piece (pedal bass, slow pad, odd-length arps, a sad
+  line) and DRONE has long forms; picking a pattern on PATTERNS or the Launchpad ends song mode (playing: it follows
+  at the bar; stopped: PLAY plays it); a save while playing waits for the gap after a render for each flash write (no
+  click with heavy voices), an unchanged settings record is not written again, and the next settings sector is
+  erased ahead. Not taken, as they rest on upstream's K S H P track model: four LFOs a tab, step input (REC while
+  stopped), the voices running from RAM.
 - **USB out at full level**: the MASTER pot now only sets the speaker and headphones; the USB audio feed (and the
   master in STEMS) always carries the full-level mix.
 - **SPACE reverb** (from PlayLoop FM upstream): the reverb amount, on MIX and on the Reverb page, turns both ways
