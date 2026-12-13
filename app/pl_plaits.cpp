@@ -262,7 +262,7 @@ void plts_trigger(int n, int m, const int16_t *k, int nt, int vel)
     c.age = 0;
     c.quiet = 0;
     c.trig = 1;
-    c.rd = BLK;
+    if (!c.active) c.rd = BLK;             /* (sounding: the block in hand plays out, or the wave would skip) */
     c.active = 1;
     c.decay.Trigger();
     c.lpg.Trigger();

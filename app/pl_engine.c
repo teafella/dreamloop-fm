@@ -362,6 +362,10 @@ static void f2_run(voice_t *v, float *out, int n, float env)
 
 /* the common filter and envelope of a drum, engine or LXR voice, from this note on. With sustain the generator
  * was told to ring on and the envelope here shapes it; without, it only moves the filter (and, vca 2, fades in) */
+/* A Plaits channel has one voice, and SKIN and a sliding ACID keep theirs: a note struck while it still sounds goes on through the same filters and from the
+ * same level (emptied filters or an envelope from zero would be a pop). -1: a note from silence */
+static float stage_from = -1.0f;
+
 static void stage_start(voice_t *v, const patch_t *p, const eng_event_t *e, int type, float hz, float q, float oct,
                         float atk, float dec)
 {
@@ -376,10 +380,10 @@ static void stage_start(voice_t *v, const patch_t *p, const eng_event_t *e, int 
         v->f2fc = pl_clampf(p->f2hz * pl_exp2f(e->pitch * (1.0f / 24.0f)), 30.0f, 16000.0f) * INV_SR;
         v->f2k = 1.0f / (p->f2q < 0.5f ? 0.5f : p->f2q);
         v->f2oct = p->f2oct * e->modamt;
-        v->f2s1 = v->f2s2 = 0.0f;
+        if (stage_from < 0.0f) v->f2s1 = v->f2s2 = 0.0f;
     }
     gate_start(v, p, e);
-    if (atk > 0.0005f) { v->vatt = 1; v->venv = 0.0f; v->vainc = 1.0f / (atk * SR); }
+    if (atk > 0.0005f) { v->vatt = 1; v->venv = v->vca && stage_from > 0.0f ? stage_from : 0.0f; v->vainc = 1.0f / (atk * SR); }
     else { v->vatt = 0; v->venv = 1.0f; }
     v->vdcoef = pl_t60coef(dec * dm, SR);
     if (!v->lxf && (type < 7 || type > 11))        /* half the key; the comb all of it, vowels none */
@@ -387,9 +391,9 @@ static void stage_start(voice_t *v, const patch_t *p, const eng_event_t *e, int 
     v->vfc = hz * INV_SR;
     v->voct = oct * e->modamt;
     v->vk = 1.0f / (q < 0.5f ? 0.5f : q);
-    v->vs1 = v->vs2 = 0.0f;
+    if (stage_from < 0.0f) v->vs1 = v->vs2 = 0.0f;
     v->va1 = v->va2 = v->va3 = 0.0f;
-    if (type >= 5) alt_start(v);
+    if (type >= 5 && stage_from < 0.0f) alt_start(v);       /* (else its state is where the last note left it) */
 }
 static void stage_run(voice_t *v, float *out, int n)
 {
@@ -921,6 +925,9 @@ static void engine_trigger(voice_t *v, const patch_t *p, const eng_event_t *e)
         k[1] = (int16_t)engine_knob(m, 1, 127);
         if (gate > 0.0f) gate = 1.0e6f;
     }
+    stage_from = v->active && v->wave == PL_ENGINE && v->emodel == m
+                 && (m >= HORT_PLAITS || m == HORT_SKIN || hort_slides(ch, m)) && v->stage && (v->vt >= 5) == (type >= 5)
+                 ? (v->vca == 1 || (v->vca == 2 && v->vatt) ? v->venv : 1.0f) : -1.0f;
     hort_trigger(ch, m, k, (int)pl_floorf(nt + 0.5f), vel, (int)pl_minf(gate, 1.0e6f));
     v->wave = PL_ENGINE;
     v->emodel = m;
@@ -929,6 +936,7 @@ static void engine_trigger(voice_t *v, const patch_t *p, const eng_event_t *e)
     v->xinc = pl_clampf(180.0f * pl_exp2f(nt * (1.0f / 12.0f)) * 2.76f * INV_SR, 0.0f, 0.45f);
     v->go = e->vol * ENGINE_GAIN;
     stage_start(v, p, e, type, hz, q, oct, p->vatk, dec);
+    stage_from = -1.0f;
     voice_out(v, p, e);
 }
 

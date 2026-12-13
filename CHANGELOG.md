@@ -4,6 +4,8 @@ Newest first.
 
 ## Next
 
+- **No more pops when a note restarts a ringing voice** (Plaits engines, SKIN, a sliding ACID): the voice goes on
+  through the same filter and from the same level, instead of an emptied filter and an envelope from zero.
 - Sync MIDI IN follows **Song Position**: a start or continue from another point plays from there (song row, each
   track's step, the LFOs), so a DAW or Weaver can drop in anywhere.
 - **Sync with a computer**: the songs, library and user sounds can be read from and written to the FM-1 over USB
