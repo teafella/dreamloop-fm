@@ -277,9 +277,12 @@ static struct {
     float t, p;                          /* a tick's length (samples); where tick n lies (from base) */
     uint32_t base;                       /* the outside start's time */
     uint32_t lost;                       /* ticks the last gap was counted as lost (taken back if the next is long too) */
+    uint32_t spp;                        /* a Song Position Pointer: that step + 1, for the start or continue to come */
 } X PL_POOL;                             /* (main loop only: the pool, RAM is short) */
 
 static void start_here(void);
+static void locate(uint32_t step);
+void seq_clock_locate(uint32_t step) { if (seq_following()) X.spp = step + 1u; }
 int seq_following(void) { return SET.sync == 3 || SET.sync == 5; }
 float seq_ext_bpm(void) { return seq_following() && X.live && X.k >= 2u && X.t > 0.0f ? eng_sr() * 60.0f / (X.t * 24.0f) : 0.0f; }
 
@@ -337,12 +340,15 @@ void seq_clock_in(uint8_t st, uint32_t at)
         }
         X.live = 1;
         X.last = at;
-    } else if (st == 0xFAu || st == 0xFBu) {   /* start (continue: from the top too) */
+    } else if (st == 0xFAu || st == 0xFBu) {   /* start; continue: from a Song Position Pointer, else the top too */
+        const uint32_t from = st == 0xFBu && X.spp ? X.spp - 1u : 0u;
+        X.spp = 0;
         X.base = at;
-        X.n = 0;
+        X.n = from * 6u;                         /* (6 ticks a step) */
         X.lost = 0;
-        X.p = -(X.t > 0.0f ? X.t : 0.0f);        /* the first tick comes with the start: tick 1 at base */
-        start_here();
+        X.p = -(X.t > 0.0f ? X.t : 0.0f);        /* the first tick comes with the start: tick n + 1 at base */
+        if (from) locate(from);
+        else start_here();
         Q.next_sample = at;                      /* the first step at once (it is due) */
     } else if (st == 0xFCu) {
         if (Q.playing) seq_stop();
@@ -1063,6 +1069,48 @@ static void start_here(void)
     Q.brk = BRK_NONE;
 }
 
+/* Playing as if it had come from the top to step `at` (a sixteenth): the song's row and time through (round again
+ * past its end), each track's own step (tracks shorter or slower than the bar run on while the pattern stays), and
+ * the LFOs, which count from the start. The punch-ins and EVOLVE's takes are not replayed. */
+static void locate(uint32_t at)
+{
+    int i, row = -1;
+    uint32_t since = at, total = 0, bar = 0;
+    const int before = Q.cur_slot;
+    start_here();
+    if (S.song_on && S.list.n) {
+        for (i = 0; i < S.list.n; i++) total += S.list.row[i].rep;
+        bar = total ? at / STEPS % total : 0;
+        for (row = 0; row < S.list.n - 1 && bar >= S.list.row[row].rep; row++) bar -= S.list.row[row].rep;
+        since = bar * STEPS + at % STEPS;                 /* the tracks start over where the pattern changes */
+        for (i = row - 1; i >= 0 && S.list.row[i].pat == S.list.row[row].pat; i--) since += S.list.row[i].rep * STEPS;
+        if (i < 0 && at / STEPS >= total) {               /* come round: the last rows may hold the same pattern */
+            for (i = S.list.n - 1; i > row && S.list.row[i].pat == S.list.row[row].pat; i--) since += S.list.row[i].rep * STEPS;
+            if (i == row) since = at;                     /* (one pattern all through: never started over) */
+        }
+        if (at % STEPS == 0 && bar == 0) {                /* a row's first line: the step there moves on to it */
+            Q.song_pos = row;
+            Q.cur_slot = S.list.row[row ? row - 1 : S.list.n - 1].pat;
+        } else {
+            Q.song_pos = row + 1;
+            Q.song_play = (int)(at % STEPS == 0 ? bar : bar + 1u);
+            Q.cur_slot = S.list.row[row].pat;
+        }
+    }
+    if (Q.cur_slot != before) seq_enter_slot(Q.cur_slot, before);
+    if (row >= 0) song_mutes(row);
+    mix_send();
+    Q.tick_count = at;
+    lfo_unmutes(1);
+    for (i = 0; i < NLANE; i++) {
+        const track_t *tr = &S.pat[row >= 0 ? S.list.row[row].pat : Q.cur_slot].t[i];
+        const int len = tr->len ? tr->len : STEPS, div = trk_div(tr), mul = trk_mul(tr);
+        const uint32_t n = (since + (uint32_t)div - 1u) / (uint32_t)div * (uint32_t)mul;   /* steps it has taken */
+        CH[i].pos = n ? (int)((n - 1u) % (uint32_t)len) : -1;
+        CH[i].loop = n ? (int)((n - 1u) / (uint32_t)len) : 0;
+    }
+}
+
 void seq_resume(void)
 {
     early_scan();
@@ -1309,6 +1357,32 @@ static void tick(uint32_t t)
     }
     Q.tick_count++;
 }
+
+#ifdef PL_SIM
+#include <string.h>
+/* the simulator's check of locate(): for every step k up to `max`, what playing there from the top leaves against what
+ * jumping there does (compared one step on, where both have crossed any bar line) */
+int seq_locate_check(int max, int *first)
+{
+    static struct { uint32_t tc, z0, z1; int sp, sn, slot, pos[NLANE], loop[NLANE]; } w[2];
+    const int slot0 = Q.cur_slot;
+    int k, i, j, bad = 0;
+    for (k = 1; k <= max; k++) {
+        for (j = 0; j < 2; j++) {
+            Q.cur_slot = slot0;
+            if (j == 0) { start_here(); for (i = 0; i <= k; i++) tick(eng_now()); }
+            else { locate((uint32_t)k); tick(eng_now()); }
+            w[j].tc = Q.tick_count; w[j].sp = Q.song_pos; w[j].sn = Q.song_play; w[j].slot = Q.cur_slot;
+            for (i = 0; i < NLANE; i++) { w[j].pos[i] = CH[i].pos; w[j].loop[i] = CH[i].loop; }
+            w[j].z0 = seq_lfo_zero(0); w[j].z1 = seq_lfo_zero(1);
+        }
+        if (memcmp(&w[0], &w[1], sizeof w[0])) { if (!bad++) *first = k; }
+    }
+    Q.cur_slot = slot0;
+    seq_stop();
+    return bad;
+}
+#endif
 
 /* live recording (1.1, as PlayLoop's d-pad drums): the hit is heard at once and lands on the nearest step
  * of its track, the one that sounded a moment ago or the next one; an empty step gets the track's last

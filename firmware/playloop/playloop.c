@@ -18,7 +18,7 @@
 #define FELUCCA_UAC_MIDI_LAST 1      /* audio control, audio streaming, MIDI last: as Felucca 1.8 and the stock
                                       * firmware (iOS shows no audio device with MIDI as interface 1; macOS 13-15
                                       * neither, Felucca #67). bcdDevice 3.90: a host learns the new layout afresh */
-#define FELUCCA_USB_PRODUCT "PLAYLOOP FM"
+#define FELUCCA_USB_PRODUCT "DREAMLOOP FM"
 #define FELUCCA_UAC_STEMS 1          /* SETUP > USB STEMS: 6 channels to the computer (K S H P, master L R) */
 #define FELUCCA_UAC_RING_ATTR __attribute__((section(".pool"), aligned(4)))   /* (6 KB: in the pool) */
 #define FELUCCA_MIDI_IN_MS_ATTR __attribute__((section(".pool"), aligned(4)))   /* (when each MIDI message came: the clock's) */
@@ -51,6 +51,7 @@
 
 #include "pl_platform.h"
 #include "pl_ui.h"
+#include "pl_sync.h"
 #include "pl_gfx.h"
 #include "pl_port.h"
 #include "fm1_mirror.h"

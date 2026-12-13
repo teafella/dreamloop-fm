@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * PlayLoop FM in the browser: the app as it runs on the FM-1, compiled to WebAssembly with no C
  * library. index.html draws the panel, feeds the controls and plays the audio. */
+#include "pl_sync.h"
 #include "../app/pl_platform.h"
 #include "../app/pl_ui.h"
 #include "../app/pl_gfx.h"
@@ -152,34 +153,8 @@ EXPORT int emu_playing(void) { return Q.playing; }
  * the page renders a whole loop first (its reverb and echo tails) and keeps the second, so the end runs on into
  * the start. emu_export_buf takes the song; emu_export_start returns how many 16ths a loop is and starts it. */
 static uint8_t xbuf[1 << 15];
-static uint32_t gcd_u(uint32_t a, uint32_t b) { while (b) { uint32_t t = a % b; a = b; b = t; } return a; }
-static uint32_t lcm_u(uint32_t a, uint32_t b) { return a / gcd_u(a, b) * b; }
-
 EXPORT uint8_t *emu_export_buf(void) { return xbuf; }
 EXPORT int emu_export_size(void) { return (int)sizeof xbuf; }
-
-/* one loop of the pattern, in half 16ths: every track back on its step 1 (its sub-sequences too),
- * the LFOs with a shape that repeats back at their start, whole bars; at most 32 bars */
-static uint32_t pattern_loop(int slot)
-{
-    const pattern_t *pat = &S.pat[slot];
-    uint32_t L = 32u, T = 32u, i, s;
-    for (i = 0; i < NLANE; i++) {
-        const track_t *tr = &pat->t[i];
-        uint32_t len = tr->len ? tr->len : STEPS, met = 1u, per;
-        for (s = 0; s < len; s++) if (tr->s[s].on && tr->s[s].met > 1) met = lcm_u(met, (uint32_t)tr->s[s].met);
-        per = len * (uint32_t)trk_div(tr) * 2u / (uint32_t)trk_mul(tr) * met;
-        T = lcm_u(T, per);
-    }
-    L = T;
-    for (i = 0; i < NLFO; i++) {
-        const lfo_t *l = &S.lfo[i];
-        if (l->tgt == LT_OFF || !l->dep || l->shape == LS_SH || l->shape == LS_DRIFT || l->shape >= LS_HIT) continue;
-        L = lcm_u(L, (uint32_t)LFO_RATE[l->rate % NLRATE] * 2u);
-    }
-    if (L > 32u * 32u) L = T > 32u * 32u ? 32u * 4u : T;   /* (too long with the LFOs: the tracks' loop) */
-    return L / 2u;
-}
 
 /* len: the bytes in emu_export_buf. song 1: the song's chain once from its start, then the sequencer stops (the
  * page lets it ring out); 0: pattern slot, on and on (the page keeps its second loop). mutes as the FM-1 sent
@@ -194,7 +169,7 @@ EXPORT int emu_export_start(int len, int song, int slot, int mutes)
     if (song) for (i = 0; i < S.list.n; i++) ticks += (uint32_t)S.list.row[i].rep * STEPS;
     if (song && !ticks) return -2;
     S.song_on = (uint8_t)(song != 0);
-    if (!song) ticks = pattern_loop(slot);
+    if (!song) ticks = sync_loop_ticks(slot);
     seq_stop_at = song ? ticks : 0u;
     Q.cur_slot = slot; Q.queued = -1; Q.run_from = 0; Q.ev_amt = 0;
     for (i = 0; i < NTRK; i++) CH[i].mute = (uint8_t)((mutes >> i) & 1);

@@ -5,7 +5,7 @@ import time, mido
 ins, outs = mido.get_input_names(), mido.get_output_names()
 print("MIDI inputs:", ins)
 print("MIDI outputs:", outs)
-pick = lambda names: next((n for n in names if any(k in n.lower() for k in ("playloop", "fm-1", "fm1", "frasil", "felucca"))), None)
+pick = lambda names: next((n for n in names if any(k in n.lower() for k in ("dreamloop", "playloop", "fm-1", "fm1", "frasil", "felucca"))), None)
 i, o = pick(ins), pick(outs)
 if not i or not o:
     raise SystemExit("No FM-1 found. Check the cable, switch the FM-1 on.")

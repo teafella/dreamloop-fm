@@ -175,6 +175,7 @@ int ui_xfer_state(void);
 int ui_xfer_slot(int slot, int len);     /* restore, once said yes: library slot 1..16 is this song (len 0: empty) */
 int ui_xfer_user(int len);               /* restore: the user sounds and settings */
 void ui_xfer_done(void);                 /* restore: that was all */
+int ui_saves_done(void);                 /* no save waiting or on its way */
 int ui_pattern_held(void);               /* PATTERNS: the pattern key held, -1 none */
 void ui_notes_in(uint8_t status, uint8_t note, uint8_t vel);   /* a note from MIDI IN or a computer (SET.notes_ch) */
 extern uint8_t notes_last[3];            /* the last note in: note, velocity, track * 4 + sound + 1 (0: none yet) */

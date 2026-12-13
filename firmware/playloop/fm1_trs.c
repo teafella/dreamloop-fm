@@ -37,14 +37,19 @@ static void trs_midi_poll(void)                   /* TIMER5 ISR, as usb_poll */
         um_pend--;
         if (b >= 0xF8u) {                         /* realtime: may sit inside other messages */
             if (b == 0xF8u || b == 0xFAu || b == 0xFBu || b == 0xFCu) (void)midi_enqueue(0xFu | b << 8, 2u);
-        } else if (b >= 0xF0u) {                  /* system common, SysEx: running status ends */
-            um_st = 0; um_n = 0;
+        } else if (b >= 0xF0u) {                  /* system common, SysEx: running status ends (F2 is read) */
+            um_st = b == 0xF2u ? (uint8_t)b : 0; um_n = 0;
         } else if (b & 0x80u) {                   /* a channel message starts */
             um_st = (uint8_t)b; um_n = 0;
         } else if (um_st) {                       /* data */
             uint32_t ty = um_st & 0xF0u, need = (ty == 0xC0u || ty == 0xD0u) ? 1u : 2u;
             if (um_n == 0u) um_d1 = (uint8_t)b;
-            if (++um_n >= need) {
+            if (um_st == 0xF2u) {                 /* Song Position Pointer: two bytes, once */
+                if (++um_n >= 2u) {
+                    (void)midi_enqueue(0x3u | 0xF2u << 8 | (uint32_t)um_d1 << 16 | b << 24, 2u);
+                    um_st = 0; um_n = 0;
+                }
+            } else if (++um_n >= need) {
                 um_n = 0;
                 if (ty == 0x80u || ty == 0x90u)
                     (void)midi_enqueue((ty >> 4) | (uint32_t)um_st << 8 | (uint32_t)um_d1 << 16 | b << 24, 2u);

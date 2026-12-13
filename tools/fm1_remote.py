@@ -189,7 +189,7 @@ def main():
     if args[0] == "-f":
         with open(args[1]) as f:
             args = f.read().splitlines()
-    name = next((n for n in mido.get_input_names() if "PLAYLOOP" in n.upper() or "FM-1" in n.upper()), None)
+    name = next((n for n in mido.get_input_names() if "DREAMLOOP" in n.upper() or "PLAYLOOP" in n.upper() or "FM-1" in n.upper()), None)
     if not name:
         sys.exit("no FM-1 found")
     fm = FM1(name)

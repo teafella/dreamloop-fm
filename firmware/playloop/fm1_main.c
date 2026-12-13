@@ -389,6 +389,14 @@ static void mir_rx(uint32_t m)               /* a viewer's request (else the fra
     uint32_t n, i;
     int r;
     if (!ota_frame_get(&p, &n)) return;
+    {   /* sync with a computer (app/pl_sync.c) */
+        const int len = sync_frame(p, n, mir_msg, sizeof mir_msg, m);
+        if (len >= 0) {
+            ota_frame_done();
+            if (len) (void)mir_put(mir_msg, (uint32_t)len);
+            return;
+        }
+    }
     {   /* kits to and from the viewer page */
         uint32_t ki = 0, dn = 0;
         const uint8_t *d = 0;
@@ -979,6 +987,10 @@ static void host_service(uint32_t m)
             seq_clock_in((uint8_t)(p >> 8), eng_now() - (uint32_t)((float)(fm1_ms - at) * (FS_HZ / 1000.0f)));
             continue;
         }
+        if ((p & 15u) == 3u && (uint8_t)(p >> 8) == 0xF2u) {   /* Song Position Pointer, in sixteenths */
+            seq_clock_locate(((p >> 16) & 0x7Fu) | ((p >> 24) & 0x7Fu) << 7);
+            continue;
+        }
         if (((p & 15u) == 8u || (p & 15u) == 9u) && (src == 2u || (src == 1u && !host_on))) {
             /* a note from the MIDI IN jack, or from a computer (device mode; a hosted grid keeps its own) */
             ui_notes_in((uint8_t)(p >> 8), (uint8_t)(p >> 16), (uint8_t)(p >> 24));
@@ -1139,6 +1151,10 @@ static void pl_fm1_main(void)
         }
         mir_rx(m);                               /* a mirror viewer's hello (before the installer looks) */
         ota_service();                           /* the installer's handshake */
+        if (sync_tick(m)) {                      /* a computer replaced the saved data: start over on it */
+            fm1_delay_ms(20);
+            fm1_reboot();
+        }
         if (usb.ota_req) {                       /* and its update: commits and resets, or comes back */
             usb.ota_req = 0;
             lcd_drain();

@@ -1093,6 +1093,10 @@ static void midi_in_event(uint32_t pkt)                 /* one USB-MIDI event pa
         sx_collect = 0;
 #endif
     }
+    if (cin == 0x3u && st == 0xF2u && !(pkt & 0x80800000u)) {   /* Song Position Pointer */
+        midi_enqueue(pkt, 1u);
+        return;
+    }
     if (cin == 0xFu && (st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu)) {
         midi_enqueue(0xFu | st << 8, 1u);
         return;

@@ -15,6 +15,7 @@
 #include "../app/pl_ui.h"
 #include "../app/pl_gfx.h"
 #include "../firmware/playloop/fm1_mirror.h"
+#include "../app/pl_sync.h"
 #include "../app/pl_hort.h"
 #include "../app/pl_lxr.h"
 #include <math.h>
@@ -185,6 +186,8 @@ static void touch(int x, int y)
 }
 static double audio_acc;
 static float peak;
+int seq_locate_check(int max, int *first);
+
 static void run_ms(uint32_t dt)
 {
     uint32_t end = ms + dt;
@@ -238,8 +241,72 @@ static void run_ms(uint32_t dt)
             if (touch_up) ui_touch_bend(touch_up);
             touch_up = 0;
             pl_app_frame(&v, ms);
+            {
+                static int told;
+                if (sync_tick(ms) && !told) { told = 1; printf("[restart on the new data]\n"); }
+            }
         }
         memset(in.enc, 0, sizeof in.enc);
+    }
+}
+
+/* FM-1 sync, as a computer speaks it (app/pl_sync.c): syncid; syncdump FILE (the 24 blocks as they are); syncask (answer
+ * on the screen with tap ENV); syncload FILE (the same 24 blocks back); syncplay (once through, for a recording) */
+static int sync_ask(const uint8_t *body, uint32_t n, uint8_t *reply, uint32_t now)
+{
+    return sync_frame(body, n, reply, 700u, now);
+}
+static void sync_cmd(const char *cmd, const char *file, uint32_t now)
+{
+    static uint8_t image[NSEC * 4096];
+    uint8_t q[360] = {0x7D, 'F', 'Y', 0}, r[700], raw[256];
+    int n, blk, ck, k;
+    if (!strcmp(cmd, "syncid")) {
+        q[3] = 1;
+        n = sync_ask(q, 4, r, now);
+        if (n > 12) printf("syncid: protocol %d format %d blocks %d ready %d %s / %s\n", r[5], r[6], r[7], r[9], (char *)r + 10, (char *)r + 20);
+        else printf("syncid: no answer\n");
+    } else if (!strcmp(cmd, "syncplay")) {
+        q[3] = 0x20;
+        sync_ask(q, 4, r, now);
+        printf("syncplay: playing %d, stops at %u\n", Q.playing, (unsigned)seq_stop_at);
+    } else if (!strcmp(cmd, "syncask")) {
+        q[3] = 5; q[4] = 1;
+        n = sync_ask(q, 5, r, now);
+        printf("syncask: %d\n", n > 5 ? r[5] : -1);
+    } else if (!strcmp(cmd, "syncdump")) {
+        FILE *f;
+        for (blk = 0; blk < NSEC; blk++)
+            for (ck = 0; ck < 16; ck++) {
+                uint32_t sum = 0;
+                q[3] = 3; q[4] = (uint8_t)blk; q[5] = (uint8_t)ck;
+                n = sync_ask(q, 6, r, now);
+                if (n < 9 || r[7] != 0) { printf("syncdump: block %d chunk %d refused %d\n", blk, ck, n > 7 ? r[7] : -1); return; }
+                mir_unpack7(raw, r + 8, (uint32_t)n - 11u, 256u);
+                for (k = 0; k < 256; k++) sum += raw[k];
+                if ((sum & 0x3FFFu) != (uint32_t)(r[n - 3] | r[n - 2] << 7)) { printf("syncdump: bad sum\n"); return; }
+                memcpy(image + blk * 4096 + ck * 256, raw, 256);
+            }
+        f = fopen(file, "wb");
+        if (f) { fwrite(image, 1, sizeof image, f); fclose(f); }
+        printf("syncdump: %d bytes\n", (int)sizeof image);
+    } else {
+        FILE *f = fopen(file, "rb");
+        if (!f || fread(image, 1, sizeof image, f) != sizeof image) { printf("syncload: cannot read %s\n", file); if (f) fclose(f); return; }
+        fclose(f);
+        for (blk = 0; blk < NSEC; blk++)
+            for (ck = 0; ck < 16; ck++) {
+                uint32_t sum = 0, o;
+                q[3] = 7; q[4] = (uint8_t)blk; q[5] = (uint8_t)ck;
+                for (k = 0; k < 256; k++) sum += image[blk * 4096 + ck * 256 + k];
+                o = 6u + mir_pack7(q + 6, image + blk * 4096 + ck * 256, 256u);
+                q[o++] = (uint8_t)(sum & 127u); q[o++] = (uint8_t)((sum >> 7) & 127u);
+                n = sync_ask(q, o, r, now);
+                if (n < 9 || !r[7]) { printf("syncload: block %d chunk %d not taken\n", blk, ck); return; }
+            }
+        q[3] = 9;
+        n = sync_ask(q, 4, r, now);
+        printf("syncload: done %d\n", n > 5 ? r[5] : -1);
     }
 }
 
@@ -421,6 +488,23 @@ int main(int argc, char **argv)
             seq_clock_in(0xFA, (uint32_t)x_next);
             st_n = 0; st_chk = 0; st_head = Q.ring_head; st_tc = Q.tick_count;
         }
+        else if (!strcmp(cmd, "xlocate")) {      /* a leader that starts at a sixteenth: its pointer, continue, ticks */
+            x_next = (double)eng_now(); x_n = 0; x_run = 1;
+            seq_clock_locate((uint32_t)atoi(a));
+            seq_clock_in(0xFB, (uint32_t)x_next);
+            st_n = 0; st_chk = 0; st_head = Q.ring_head; st_tc = Q.tick_count;
+        }
+        else if (!strcmp(cmd, "seqat")) {        /* where the sequencer is: the step to come, the song, each track, LFOs */
+            int i;
+            printf("seq: step %u song %d/%d slot %d pos", (unsigned)Q.tick_count, Q.song_pos, Q.song_play, Q.cur_slot);
+            for (i = 0; i < NLANE; i++) printf(" %d.%d", CH[i].pos, CH[i].loop);
+            printf(" lfo0 %u %u\n", (unsigned)seq_lfo_zero(0), (unsigned)seq_lfo_zero(1));
+        }
+        else if (!strcmp(cmd, "seqcmp")) {       /* seqcmp N: playing from the top against jumping to step k, every k to N */
+            int first = -1, bad = seq_locate_check(atoi(a), &first);
+            printf("seqcmp %d: %d differ (first %d)\n", atoi(a), bad, first);
+        }
+        else if (!strcmp(cmd, "tracklen")) { track_t *t = &S.pat[Q.cur_slot].t[atoi(a) % NLANE]; t->len = (uint8_t)atoi(b); if (n >= 4) t->div = (uint8_t)atoi(arg3); }   /* tracklen LANE STEPS [DIV] */
         else if (!strcmp(cmd, "xdrop")) x_drop = atoi(a);
         else if (!strcmp(cmd, "xstop")) { seq_clock_in(0xFC, eng_now()); x_run = 0; }
         else if (!strcmp(cmd, "midiclk")) printf("clock out: FA %d F8 %d FC %d\n", rt_fa, rt_f8, rt_fc);
@@ -609,6 +693,9 @@ int main(int argc, char **argv)
             if (f && len > 0) fwrite(store_snap_bytes(), 1, (size_t)len, f);
             if (f) fclose(f);
             printf("%s: %d bytes\n", cmd, len);
+        }
+        else if (!strcmp(cmd, "syncid") || !strcmp(cmd, "syncask") || !strcmp(cmd, "syncdump") || !strcmp(cmd, "syncload") || !strcmp(cmd, "syncplay")) {
+            sync_cmd(cmd, a, ms);
         }
         else if (!strcmp(cmd, "xarm")) printf("xarm: %d\n", ui_xfer_ask(2, 0));
         else if (!strcmp(cmd, "xstate")) printf("xstate: %d\n", ui_xfer_state());

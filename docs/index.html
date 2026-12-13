@@ -840,7 +840,7 @@ if (typeof document !== "undefined") {
   const st = { bits: new Uint8Array(30 * SIZE), px, ink: 0xFF000000, paper: 0xFFFFFFFF };
   const cs = new Uint16Array(256);
   let mode = "auto", seenAt = 0, connectedAt = 0, slowTries = 0;   // auto: both fast hellos until one answers; cells, fast, slow
-  const FM1 = /playloop|tapform|fm-?1|felucca|frasil|m-?vave|sloop|skiff|jiant|melodee|choral/i;
+  const FM1 = /dreamloop|playloop|tapform|fm-?1|felucca|frasil|m-?vave|sloop|skiff|jiant|melodee|choral/i;
 
   function status() {
     const live = lastRow > 0 && performance.now() - lastRow < 4000;   // nothing received yet: not live (page just opened)

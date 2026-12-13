@@ -2482,9 +2482,10 @@ static void draw_band_content(int kind, int y)
             } else {
                 if (notes_last[2] && SET.notes_ch)       /* the last note in: what it played */
                     g_fmt(b, sizeof b, "Note %d vel %d: %s", notes_last[0], notes_last[1], snd_name((notes_last[2] - 1) / 4, (notes_last[2] - 1) % 4));
-                else pl_strncpy(b, "PlayLoop by Perplex On", sizeof b);
+                else pl_strncpy(b, "Dreamloop FM", sizeof b);
                 g_text(b, BAND_X, y + 2, C_INK);
                 if (tracks_held() >= 0) pl_strncpy(b, "KNOB 4: notes in channel", sizeof b);
+                else if (!notes_last[2]) pl_strncpy(b, "by Sleepy Circuits", sizeof b);
                 else if (SET.notes_ch) g_fmt(b, sizeof b, "Notes in: ch %d, hold B: set", SET.notes_ch);
                 else pl_strncpy(b, "hold B S M D: notes in", sizeof b);
                 g_text(b, BAND_X, y + 18, C_INK);

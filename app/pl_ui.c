@@ -9,6 +9,7 @@
  *   SELECT            tempo         ALGORITHM   level, then drive      PRESETS   the sound
  *   OCT- / OCT+       previous / next page; both together: help; both held 5 s: update mode */
 #include "pl_ui.h"
+#include "pl_sync.h"
 #include "pl_gfx.h"
 #include "pl_port.h"
 
@@ -1923,7 +1924,11 @@ int ui_xfer_ask(int kind, int len)
     U.ask_arg = kind;
     xf_len = len;
     xf_state = 2;
-    if (kind == 1) {
+    if (kind == 3) {
+        pl_strncpy(U.ask_title, "SYNC TO FM-1?", sizeof U.ask_title);
+        pl_strncpy(U.ask_a, "ENV: all songs and sounds go", sizeof U.ask_a);
+        pl_strncpy(U.ask_b, "any other key: keep them", sizeof U.ask_b);
+    } else if (kind == 1) {
         pl_strncpy(U.ask_title, "LOAD SONG?", sizeof U.ask_title);
         pl_strncpy(U.ask_a, "ENV: load it, unsaved goes", sizeof U.ask_a);
         pl_strncpy(U.ask_b, "any other key: keep yours", sizeof U.ask_b);
@@ -1954,8 +1959,19 @@ static void xf_loaded(int lib)                   /* a song came in: as a library
     U.full_redraw = 1;
 }
 
+int ui_saves_done(void)                  /* nothing waits to be written */
+{
+    return !U.dirty && !U.bg && !U.save_slot && !store_user_due() && !store_bg_busy();
+}
+
 static void xf_answer(int yes)
 {
+    if (U.ask_arg == 3) {
+        sync_answer(yes);
+        xf_state = 0;
+        toast(yes ? "syncing..." : "kept as it was");
+        return;
+    }
     if (!yes) { xf_state = 0; toast(U.ask_arg == 1 ? "song kept" : "library kept"); return; }
     lib_save_flush();
     if (U.ask_arg == 1) {
@@ -2074,6 +2090,7 @@ static void help_input(uint32_t bp, uint32_t kp)
  * stopped it is given up and written the ordinary way, or it would be gone at power-off */
 static void saves_run(void)
 {
+    if (sync_writing()) return;          /* (the flash is being replaced) */
     int idle = now_ms - U.last_input >= 2000u, r, k;
     if (Q.brk && Q.playing) {                     /* the break of a SAVE with no erased room */
         if (Q.brk == BRK_HELD && (int32_t)(eng_now() - Q.brk_at) >= 0) Q.brk = BRK_FLASH;   /* (muted next frame) */
@@ -2122,13 +2139,24 @@ static void saves_run(void)
     }
 }
 
-void ui_frame(const pl_input_t *in)
+void ui_frame(const pl_input_t *real)
 {
+    pl_input_t quiet = *real;
+    const pl_input_t *in = real;
     uint32_t bp = in->buttons & ~prev.buttons, br = ~in->buttons & prev.buttons;
     uint32_t kp = in->keys & ~prev.keys, kr = ~in->keys & prev.keys;
     uint32_t both = (1u << B_OCTDN) | (1u << B_OCTUP);
     int i;
     frame++;
+    if (sync_writing()) {                /* the saved data is being replaced: the panel waits */
+        quiet.buttons = 0;
+        quiet.keys = 0;
+        pl_memset(quiet.enc, 0, sizeof quiet.enc);
+        in = &quiet;
+        bp = kp = 0;
+        br = prev.buttons;
+        kr = prev.keys;
+    }
     if (in->buttons || in->keys) U.last_input = now_ms;
     for (i = 0; i < NENC; i++) if (in->enc[i]) U.last_input = now_ms;
 
@@ -2528,5 +2556,9 @@ void ui_leds(void)
     if (ui_keys() && !fx_mode()) {                   /* the keyboard: the white keys lit, the C keys brighter, the last note on */
         for (i = 0; i < NKEYS; i++) pl_leds[NBTN + i] = white_of[i] >= 0 ? ((i - 7) % 12 == 0 ? LED_ON : LED_MID) : LED_GLOW;
         for (i = 0; i < NKEYS; i++) if ((prev.keys >> i) & 1u) pl_leds[NBTN + i] = LED_ON;
+    }
+    if (sync_rendering()) {              /* a recording of the song: the PLAY lamp says it is still going */
+        for (i = 0; i < NLEDS; i++) pl_leds[i] = LED_OFF;
+        if (Q.playing) pl_leds[B_PLAY] = LED_ON;
     }
 }

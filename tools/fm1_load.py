@@ -29,7 +29,7 @@ def sample(fm, secs):
 
 
 def main():
-    name = next(n for n in mido.get_input_names() if "PLAYLOOP" in n.upper() or "FM-1" in n.upper())
+    name = next(n for n in mido.get_input_names() if "DREAMLOOP" in n.upper() or "PLAYLOOP" in n.upper() or "FM-1" in n.upper())
     fm = R.FM1(name)
     for line in sys.argv[1:]:
         if line.startswith("sample "):
