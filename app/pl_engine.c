@@ -1290,6 +1290,95 @@ static volatile uint8_t tk_send[ENG_NCH] = {255, 255, 255, 255, 255, 255, 255};
 static volatile int8_t tk_pan[ENG_NCH];                    /* -127..127 */
 static volatile float tk_pk[ENG_NCH];
 static float tk_gl[ENG_NCH] PL_POOL, tk_gr[ENG_NCH] PL_POOL;   /* the gains now: glide to the set ones (no clicks) */
+/* stereo width and Stereoize, per track and (the last) for the master: the side signal's gain (0 = mono), and a
+ * decorrelated copy of the mid put into the side, above ~400 Hz (the bass stays in the middle). Like iZotope's Imager,
+ * the new width is only in the side, so the sum to mono does not change. Bytes: width - 100, and 0..100 */
+typedef struct { float ap[4], hp, w, z, pl, pr, ql, qr, gd; } sfx_t;   /* (pl..qr: the left and right power before and after Stereoize; gd: the balance fix) */
+static volatile int8_t tk_wd[ENG_NCH + 1] PL_POOL;
+static volatile uint8_t tk_sz[ENG_NCH + 1] PL_POOL;
+static sfx_t sfx[ENG_NCH + 1] PL_POOL;
+static void stereo_fx(float *l, float *r, int n, sfx_t *s, float tw, float tz)
+{
+    static const float AP_A[4] = {0.35f, 0.65f, 0.85f, 0.94f};      /* corners at ~3.4k, 1.5k, 570 and 220 Hz */
+    int i, q;
+    if (tw == 1.0f && tz == 0.0f && s->z < 0.001f && pl_absf(s->w - 1.0f) < 0.001f) {   /* neutral: nothing */
+        pl_memset(s, 0, sizeof *s);
+        s->w = 1.0f;
+        return;
+    }
+    const float gl = 1.0f + s->gd, gr = 1.0f / gl;                  /* (the balance, set at the end of the last block) */
+    float sum[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (i = 0; i < n; i++) {
+        const float m = (l[i] + r[i]) * 0.5f;
+        float sd = (l[i] - r[i]) * 0.5f, x = m, inj, ol, orr;
+        s->w += (tw - s->w) * 0.004f;                               /* (about 6 ms: no zipper) */
+        s->z += (tz - s->z) * 0.004f;
+        for (q = 0; q < 4; q++) { const float v = x - AP_A[q] * s->ap[q]; x = AP_A[q] * v + s->ap[q]; s->ap[q] = v; }
+        s->hp += (x - s->hp) * 0.057f;
+        sd *= s->w;
+        inj = s->z * (x - s->hp) * s->w;
+        ol = m + sd + inj;
+        orr = m - sd - inj;
+        sum[0] += (m + sd) * (m + sd); sum[1] += (m - sd) * (m - sd);   /* (what it was, then what it became) */
+        sum[2] += ol * ol; sum[3] += orr * orr;
+        l[i] = ol * gl;
+        r[i] = orr * gr;
+    }
+    /* The decorrelated copy is added to the left and taken from the right, and it is not alike the mid in every band, so
+     * the sum leans to one side. Over about a second and a half the left and right power are compared before and after, and
+     * the difference taken out (a gain up on one side, down on the other), so the image stays where it was. */
+    {
+        const float k = (float)n * INV_SR * 0.7f, k1 = k > 1.0f ? 1.0f : k, inv = 1.0f / (float)n;
+        float g, tg;
+        s->pl += (sum[0] * inv - s->pl) * k1; s->pr += (sum[1] * inv - s->pr) * k1;
+        s->ql += (sum[2] * inv - s->ql) * k1; s->qr += (sum[3] * inv - s->qr) * k1;
+        g = (s->pl * s->qr + 1e-12f) / (s->pr * s->ql + 1e-12f);
+        tg = tz > 0.001f ? pl_powf(g < 0.25f ? 0.25f : g > 4.0f ? 4.0f : g, 0.19f) - 1.0f : 0.0f;
+        s->gd += (tg - s->gd) * 0.25f;
+    }
+}
+/* Bass mono on the master: the side signal goes through a Linkwitz-Riley 4th order high-pass (two Butterworth biquads), so
+ * what is below the crossover is the same in both channels and the mid is untouched (the sum to mono does not change). */
+typedef struct { float z[4], w; } bm_t;
+static bm_t bm PL_POOL;
+static volatile float bm_b0 PL_POOL, bm_a1 PL_POOL, bm_a2 PL_POOL;
+static volatile uint8_t bm_on PL_POOL;
+void eng_set_bassmono(float hz)
+{
+    if (hz < 20.0f) { bm_on = 0; return; }
+    {
+        const float u = hz * INV_SR, s = pl_fsin01(u), c = pl_fsin01(u + 0.25f);   /* sin and cos of w0 */
+        const float al = s * 0.70710678f, a0 = 1.0f + al;                          /* Q = 1/sqrt 2 */
+        bm_b0 = (1.0f + c) * 0.5f / a0;
+        bm_a1 = -2.0f * c / a0;
+        bm_a2 = (1.0f - al) / a0;
+        bm_on = 1;
+    }
+}
+static void bass_mono(float *l, float *r, int n)
+{
+    const float b0 = bm_b0, b1 = -2.0f * bm_b0, a1 = bm_a1, a2 = bm_a2, tg = bm_on ? 1.0f : 0.0f;
+    int i;
+    if (!bm_on && bm.w < 0.001f) { pl_memset(&bm, 0, sizeof bm); return; }
+    for (i = 0; i < n; i++) {
+        const float m = (l[i] + r[i]) * 0.5f, sd = (l[i] - r[i]) * 0.5f;
+        float y = b0 * sd + bm.z[0];
+        bm.z[0] = b1 * sd - a1 * y + bm.z[1];
+        bm.z[1] = b0 * sd - a2 * y;
+        {
+            const float x = y;
+            y = b0 * x + bm.z[2];
+            bm.z[2] = b1 * x - a1 * y + bm.z[3];
+            bm.z[3] = b0 * x - a2 * y;
+        }
+        bm.w += (tg - bm.w) * 0.004f;                               /* (about 6 ms: no click) */
+        {
+            const float s2 = sd + bm.w * (y - sd);
+            l[i] = m + s2;
+            r[i] = m - s2;
+        }
+    }
+}
 static float vk[BLK];
 static volatile uint8_t tk_dly[ENG_NCH] PL_POOL;           /* the delay sends: into the echo's line */
 static float dk_bus[BLK] PL_POOL;
@@ -1351,7 +1440,7 @@ static volatile int sp_hit;
 
 /* ---- capture of the finished mix for tape stop and reverse: stereo, 16 bit */
 #ifndef PL_CAPN
-#define PL_CAPN 19328                              /* 0.44 s at 44.1 kHz (77 KB; the comb lines, the engines' state and the seven
+#define PL_CAPN 19200                              /* 0.435 s at 44.1 kHz (77 KB; the comb lines, the engines' state and the seven
                                                     * voices took the rest): a longer tape brake or reverse stops there */
 #endif
 #define CAPS 8000.0f
@@ -1526,6 +1615,8 @@ static void panic_reset(void)
 {
     pl_memset(voices, 0, sizeof voices);
     pl_memset(tails, 0, sizeof tails);
+    pl_memset(sfx, 0, sizeof sfx);
+    pl_memset(&bm, 0, sizeof bm);
     hort_reset();
     lxr_reset();
     fz_m = rg_m = rg_s = 0.0f; rg_c = 1.0f;
@@ -2060,7 +2151,7 @@ static uint32_t render_all(int m)
         static uint32_t unit;                      /* ticks for one of voice_cost's points */
         const int rough = voice_cost(&voices[c]) + voice_cost(&tails[c]);
         cost[c] = rough;
-        if (rough && !tk_gain[c] && tk_gl[c] < 1e-4f && tk_gr[c] < 1e-4f && sc_ch != c + 1 && len_steps(note_len[c]) <= 1.0f) {
+        if (rough && !tk_gain[c] && tk_gl[c] < 1e-4f && tk_gr[c] < 1e-4f && sc_ch != c + 1 && sc_ch != c + 1 + ENG_SCOPE_CHLR && sc_ch != ENG_SCOPE_DLR + 1 && len_steps(note_len[c]) <= 1.0f) {
             voices[c].active = tails[c].active = 0;   /* a short hit nobody can hear: done with (a long note goes */
             cost[c] = 0;                              /* on, to be there when the level comes up) */
             vt[c] = 0;
@@ -2333,7 +2424,14 @@ static void render_block(float *outl, float *outr, int n)
             gl = g * (pn > 0.0f ? 1.0f - pn : 1.0f);
             gr = g * (pn < 0.0f ? 1.0f + pn : 1.0f);
             float *const st_l = trk_l[c], *const st_r = trk_r[c];
+            const int scd = sc_ch == ENG_SCOPE_DLR + 1 && c >= ENG_NTRK - 1;   /* (D's drums add up: the first sets, the last moves on) */
+            const int scp = scd || sc_ch == c + 1 + ENG_SCOPE_CHLR;       /* (its L R pairs on the scope) */
+            int sw = sc_head;
             if (!(live & (1u << c))) {
+                if (scp) {
+                    for (j = 0; j < 2 * m; j++) { if (!scd || c == ENG_NTRK - 1) sc_buf[sw] = 0; if (++sw >= ENG_SCOPE_N) sw = 0; }
+                    if (!scd || c == ENG_NCH - 1) sc_head = sw & ~1;
+                }
                 if (stem && c <= ENG_NTRK - 1) for (j = 0; j < m; j++) sm[j] = 0.0f;
                 tk_gl[c] = gl; tk_gr[c] = gr;      /* silent: no glide needed */
                 continue;
@@ -2342,6 +2440,7 @@ static void render_block(float *outl, float *outr, int n)
                 float gi = 0.5f + dv01 * 5.5f, dout = 1.0f / pl_ftanh(gi);
                 for (j = 0; j < m; j++) { st_l[j] = pl_ftanh(st_l[j] * gi) * dout; st_r[j] = pl_ftanh(st_r[j] * gi) * dout; }
             }
+            stereo_fx(st_l, st_r, m, &sfx[c], (float)(100 + tk_wd[c]) * 0.01f, (float)tk_sz[c] * 0.01f);   /* (before the pan) */
             if (dsnd > 0.0f && ec_lv > 0.0f) dly_fed = 1;
             {
             float cl = tk_gl[c], cr = tk_gr[c];
@@ -2351,6 +2450,11 @@ static void render_block(float *outl, float *outr, int n)
                 cl += (gl - cl) * 0.004f;          /* (about 6 ms) */
                 cr += (gr - cr) * 0.004f;
                 l = st_l[j] * cl; r = st_r[j] * cr;
+                if (scp) {
+                    const float add = scd && c != ENG_NTRK - 1 ? (float)sc_buf[sw] : 0.0f, add2 = scd && c != ENG_NTRK - 1 ? (float)sc_buf[(sw + 1) % ENG_SCOPE_N] : 0.0f;
+                    sc_buf[sw] = (int16_t)pl_clampf(l * 6000.0f + add, -32000.0f, 32000.0f); if (++sw >= ENG_SCOPE_N) sw = 0;
+                    sc_buf[sw] = (int16_t)pl_clampf(r * 6000.0f + add2, -32000.0f, 32000.0f); if (++sw >= ENG_SCOPE_N) sw = 0;
+                }
                 a = pl_absf(l) > pl_absf(r) ? pl_absf(l) : pl_absf(r);
                 dl[pos + j] += l;
                 dr[pos + j] += r;
@@ -2364,6 +2468,7 @@ static void render_block(float *outl, float *outr, int n)
                 if (syn) c_ss += a; else c_sd += a;
             }
             tk_gl[c] = cl; tk_gr[c] = cr;
+            if (scp && (!scd || c == ENG_NCH - 1)) sc_head = sw & ~1;
             }
             tk_pk[c] = pk;
         }
@@ -2746,6 +2851,9 @@ static void render_block(float *outl, float *outr, int n)
         }
     }
 
+    stereo_fx(L, R, n, &sfx[ENG_NCH], (float)(100 + tk_wd[ENG_NCH]) * 0.01f, (float)tk_sz[ENG_NCH] * 0.01f);   /* the master's */
+    bass_mono(L, R, n);
+
     /* the compressor, last: it takes the punch-ins, the delay and the reverb, and tape stop and reverse */
     {
     const int on = cmp > 0.001f || mx_cgain != 0.0f;
@@ -2844,7 +2952,7 @@ static void render_block(float *outl, float *outr, int n)
             }
         }
         master_sm = ms;
-        if (sc_ch > ENG_SCOPE_MIX) scope_mix(L, R, vol, n);
+        if (sc_ch == ENG_SCOPE_MIX + 1 || sc_ch == ENG_SCOPE_LR + 1) scope_mix(L, R, vol, n);
     }
     if (pk_out > mt_out) mt_out = pk_out;
     if (pk_gr > mt_gr) mt_gr = pk_gr;
@@ -3104,6 +3212,13 @@ void eng_set_track(int ch, float gain, float pan, float drive01, float send01)
     tk_pan[ch] = (int8_t)(pl_clampf(pan, -1.0f, 1.0f) * 127.0f + (pan < 0.0f ? -0.5f : 0.5f));
     tk_drv[ch] = (uint8_t)(pl_clampf(drive01, 0.0f, 1.0f) * 255.0f + 0.5f);
     tk_send[ch] = (uint8_t)(pl_clampf(send01, 0.0f, 1.0f) * 255.0f + 0.5f);
+}
+
+void eng_set_stereo(int ch, float width, float stz)
+{
+    if (ch < 0 || ch > ENG_NCH) return;
+    tk_wd[ch] = (int8_t)(pl_clampf(width, 0.0f, 2.0f) * 100.0f + 0.5f - 100.0f);
+    tk_sz[ch] = (uint8_t)(pl_clampf(stz, 0.0f, 1.0f) * 100.0f + 0.5f);
 }
 
 void eng_set_echo_level(float g01) { ec_lv = pl_clampf(g01, 0.0f, 1.0f); }

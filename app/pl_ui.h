@@ -5,11 +5,11 @@
 #include "pl_app.h"
 
 /* pages, in the order OCT- / OCT+ walk them */
-enum { PG_STEP, PG_TRACK, PG_PITCH, PG_FILTER, PG_ADSR, PG_FILTER2, PG_ENV2, PG_SYNTH, PG_RANDOM, PG_FX, PG_DELAY, PG_VERB, PG_COMP, PG_MIX, PG_PATTERN, PG_SONG,
-       PG_LIB, PG_SETUP, PG_LFO, PG_LFO2, PG_SCOPE, NPAGES };   /* (PG_TRACK: the TRACKS overview, HOME again from STEP) */
+enum { PG_STEP, PG_TRACK, PG_FILTER, PG_ADSR, PG_FILTER2, PG_ENV2, PG_SYNTH, PG_RANDOM, PG_FX, PG_DELAY, PG_VERB, PG_COMP, PG_MIX, PG_PATTERN, PG_SONG,
+       PG_LIB, PG_SETUP, PG_LFO, PG_LFO2, PG_SCOPE, PG_GONIO, NPAGES };   /* (PG_TRACK: the TRACKS overview, HOME again from STEP) */
 #define IS_FX_PAGE(p) ((p) >= PG_FX && (p) <= PG_COMP)   /* FX, again: DELAY, REVERB, COMPRESSOR */
 #define IS_MFX(p) ((p) >= PG_DELAY && (p) <= PG_COMP)    /* a master effect's own page: no tracks on it */
-#define IS_SEL_PAGE(p) ((p) == PG_MIX)     /* B S M D picks, again: the sum */
+#define IS_SEL_PAGE(p) ((p) == PG_MIX || (p) == PG_GONIO)   /* B S M D picks, again: the sum */
 #define IS_ENV_PAGE(p) ((p) >= PG_FILTER && (p) <= PG_ENV2)
 
 /* the black keys, left to right: tracks K S H P, sounds 1..4, MUTE, CLEAR, UNDO */
@@ -23,9 +23,10 @@ void ui_step_note(int s, int pit, char *buf, int cap);   /* a step's (s -1: the 
 void ui_shown_sound(sound_t *v, int *len);   /* FILTER, ADSR: the sound (a held step's locks on it), its length */
 int ui_on_lfo(void);                     /* LFO 1 or 2 */
 int ui_lock_slot(int k, char *label, char *value, float *frac, int *bipolar, int *locked);   /* a held step's knob k (0: no such view) */
-enum { SV_SPECTRUM, SV_GONIO, NSCOPEVIEWS };
-int ui_scope_view(void);                 /* GLO's third page: what it draws */
-int ui_mix_sel(void);                    /* MIX, DELAY, REVERB: 0 the sum, 1..4 B S M D, 5..8 the drum */
+enum { SV_SPECTRUM, SV_GONIO, SV_POLAR };   /* the IMAGER page: Lissajous, or Polar Sample (knob 4) */
+#define IS_SCOPE(p) ((p) == PG_SCOPE || (p) == PG_GONIO)   /* GLO's last two pages: the final mix as a spectrum, as an imager */
+int ui_scope_view(void);                 /* GLO's last two pages: what it draws */
+int ui_mix_sel(void);                    /* MIX, IMAGER: 0 the sum, 1..4 B S M D, 5..8 the drum */
 int ui_lfo_set(void);                    /* LFO: which of the two on each, 0 or 1 */
 int ui_lfo_sel(void);                    /* LFO: the one the knobs set, 0 all tracks, 1..4 K S H P */
 int ui_lfo_pick(void);                   /* LFO: the one picked with K S H P (0: none, all tracks) */                   /* TRACKS: the track whose pad is held, -1 none */
@@ -108,6 +109,7 @@ const char *page_again(int p);            /* what pressing that button again doe
 int ui_fx_held(void);
 int ui_keys(void);                      /* the keyboard is on (SCL again on PITCH) */
 int ui_keys_oct(void);
+int ui_scale_text(char *out, int n, float *frac);   /* the master's scale for its knob: "auto: C minor" or "D dorian" */
 int ui_keys_last(void);                 /* the last key it played, -1 */                    /* the FX button is down */
 void ui_meter_feed(int r, float level);  /* a meter peak this frame: fast up, smooth fall, peak hold */
 void ui_spring(float *x, float *v, float target, float omega, float dt);
@@ -191,6 +193,8 @@ void ui_grid_patdice(void);              /* a new sound for the picked track, as
 void ui_grid_kitdice(void);              /* the same */
 void ui_grid_rec(void);                  /* REC on / off, as the FM-1's REC */
 const uint8_t *ui_fx_pixels(void);       /* a punch-in's scene now, 24 x 24 (1 lit), or 0 (pl_draw.c) */
+int ui_imager_sel(void);                 /* the IMAGER page's pick: the master 0, a track, a drum; D is its kick */
+void ui_gonio_values(int *pan, int *width, int *stz);   /* the IMAGER page: the pan, width and Stereoize it sets */
 tmix_t *ui_algo_mix(void);               /* the mix ALGORITHM turns: the picked track, or drum */
 float ui_fx_clock(int fx);               /* its animation clock (pl_draw.c; one per effect) */
 

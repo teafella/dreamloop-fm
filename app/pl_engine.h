@@ -56,6 +56,8 @@ uint32_t eng_now(void);                            /* samples rendered so far */
 /* the scope: the samples of voice ch (-1 none) as they are rendered. eng_scope_head: the next place of the ring */
 #define ENG_SCOPE_N 1024
 #define ENG_SCOPE_MIX ENG_NCH               /* eng_set_scope: the final mix, mono */
+#define ENG_SCOPE_CHLR 32                   /* eng_set_scope: ENG_SCOPE_CHLR + a voice: it alone as L R pairs, after its level and pan */
+#define ENG_SCOPE_DLR (ENG_SCOPE_CHLR + ENG_NCH)   /* ... and all of D's drums together */
 #define ENG_SCOPE_LR (ENG_NCH + 1)          /* the final mix as L R pairs: half as long */
 void eng_set_scope(int ch);
 int eng_scope_head(void);
@@ -118,6 +120,8 @@ static inline float comp_gr_db(float in_db, float thr, float slope)   /* what it
     if (over >= h) return over * slope;
     return slope * (over + h) * (over + h) / (2.0f * COMP_KNEE);
 }
+void eng_set_bassmono(float hz);                    /* the master's side signal high-passed at hz (LR4): the bass in mono; 0 off */
+void eng_set_stereo(int ch, float width, float stz);   /* a voice's (0..ENG_NCH - 1) or the master's (ENG_NCH): the side's gain, 1 as it is, 0 mono; Stereoize 0..1 */
 void eng_set_track(int ch, float gain, float pan, float drive01, float send01);   /* the track mixer: level as a
                                                    gain, pan -1..1, its own drive, its reverb send */
 void eng_set_delay_send(int ch, float send01);   /* a track's send into the echo (the punch-in's, at its time) */

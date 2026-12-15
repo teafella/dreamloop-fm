@@ -12,7 +12,8 @@ wait 600
 shot step
 tap SCL
 wait 300
-shot pitch
+shot keysmode
+tap SCL
 tap LFO
 wait 300
 shot groove

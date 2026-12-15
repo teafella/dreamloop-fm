@@ -4,6 +4,19 @@ Newest first.
 
 ## Next
 
+- **Bass mono on the Imager's master:** knob 1, where the master had no pan, sets a crossover (OFF, then a smooth sweep from 40 to 300 Hz) below
+  which the mix is mono. Only the side signal is high-passed (Linkwitz-Riley, 24 dB/octave), so the mid and the mono sum
+  are untouched. Saved with the song. The width control is now called **Mid/Side**.
+- **The master's MIX page has BPM and Scale** in place of Comp (it has its own page) and the room/space knob (that is on
+  Reverb). Scale starts on auto and shows what it finds in the notes of B, S and M ("auto: C minor"); knob 4 chooses
+  one (a fast turn jumps a mode: major, minor, dorian, phrygian, lydian, mixolydian, harmonic minor, minor and major
+  pentatonic). A chosen scale is saved with the song, and in keyboard mode its notes stay lit and the others dim.
+- **SELECT picks what you are editing:** on HOME and ARP the step (going past an edge changes the page of a long
+  track); on TRACKS, the sound pages, MIX, IMAGER and LFO the track or drum, with the master or all tracks among them
+  where those apply. Pages with nothing to pick keep the tempo.
+- **Keyboard mode on any page:** SCL toggles it (the screen stays; a message says "keyboard mode" or "step mode").
+  The PITCH page is gone. On HOME and ARP the keys set the selected step's note; elsewhere they play the selected
+  track. PATTERNS, SONG and the library keep their keys.
 - **LFOs per pattern, two on each:** every pattern keeps its own LFO settings (copying a pattern takes them along).
   LFO 3 and 4 are gone, to make room; a song that used them plays without them. Older songs give every pattern the
   LFOs they had.
@@ -28,8 +41,12 @@ Newest first.
   screen.
 - **Less load**: drive runs on both cores, one side each. The reverb and compressor stop on silence, a short hit on a
   track at level zero is not rendered, and the delay at amount OFF takes nothing in.
-- **A third GLO page** shows the final mix: a spectrum or a goniometer (turn any knob; on the
-  goniometer ALGORITHM pans what is picked).
+- **Two more GLO pages** show the final mix: a spectrum, then the Imager on its own page (a Lissajous goniometer, or with knob 4 Polar Sample, dots per sample on a half disc): the
+  master, or tap B S M or a drum key (D itself: its kick) to see that sound alone; tap
+  again for the master. Knob 1 pans it, knob 2 is its stereo width (0 is exactly mono, 100 as it is, 200 double: a
+  bass line can go mono), knob 3 is Stereoize (the mid, decorrelated, put into the side above about 400 Hz: the sum
+  to mono does not change). With the master showing, they work on the whole mix, before the compressor. ALGORITHM is
+  level as ever. A song saves them only if used; older firmware plays it without.
   The spectrum is a smoothed line with a studio meter's fast rise and slow fall, tilted 4.5 dB an octave.
 - **DELAY and REVERB open on the master**, like MIX: knob 4 is the effect's amount (the delay has one now, over all
   the sends). B S M D or a drum key picks one, knob 4 is then its send; the same key again: the master.

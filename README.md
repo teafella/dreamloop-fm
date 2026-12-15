@@ -34,7 +34,7 @@ Everything below is in this fork and not in upstream 2.1.1 (the full list, newes
 - **Every pattern has its own mix**; sends per track and drum, and ALGORITHM as the level of whatever is picked.
 - **The dice write real music** in the styles four, break, euclid, electro, hip hop, glitch, idm, trap, clicks, dub,
   garage, ambient, and the synth styles MELODY, MINIMAL and DRONE. EVOLVE knows B, S and M and keeps them in key.
-- **Keyboard** on the 27 keys (hold SCL), five octaves either way, playable into the steps with REC.
+- **Keyboard** on the 27 keys (tap SCL), five octaves either way, playable into the steps with REC.
 - **Launchpad / monome** grid mode over USB, with pattern, dice, undo and punch-in pads.
 - **Second core** renders part of the voices; the GLO page shows the DSP load.
 - **Mirror page extras:** WAV render in the browser, song and kit files (`.plsong`), backup.
@@ -73,14 +73,14 @@ keys, and the knob bar at the bottom shows what KNOB 1–4 do on the page you ar
 | X (dimly lit) | mute, press again to play (X + a track key: mute that track); on D a tap mutes the picked drum, X + D all of D |
 | C | hold to clear the current page (track, pattern, effect track …); blinks while clearing. Tap on the song page: insert a row |
 | U | undo; hold = redo |
-| SELECT | tempo |
+| SELECT | on HOME and ARP the step being edited (past the edges, the next page of the track); on TRACKS, the sound pages, MIX, IMAGER and LFO the track or drum (the master or all tracks too, where they apply); elsewhere the tempo |
 | ALGORITHM | the level of the picked track or drum; past 100, its drive. OCT- held: its delay send; OCT+ held: its reverb send |
 | PRESETS | browse the sound bank (every preset has a role: kick, snare, hat, perc, bass, synth, melody) |
 | OCT- / OCT+ | previous / next page; both together: help. Held with a step: nudge it earlier / later |
 | HOME held | page overview (4 × 4): SELECT chooses, releasing HOME jumps there, or press a white key |
 | PLAY / REC | start/stop, record |
 | FX held | the white keys become the 16 punch-in effects, on any page; KNOB 4 sets the strength of the held effect |
-| SCL held | the keyboard (below) |
+| SCL | keyboard mode on / off, on any page (below) |
 
 **Parameter locks.** Hold a step and turn: ALGORITHM sets its level; on Filter, ADSR, Synth and Mix pages any value, for
 that step only; PRESETS (or voice / model) gives the step another sound. A held step shows each value as it will play,
@@ -100,7 +100,7 @@ OCT- / OCT+ walk them, or hold HOME for the overview.
 | **EDIT** | the voice's own parameters, a scope above the knobs. Tap EDIT for the next page, or hold EDIT and turn a knob to go either way |
 | **ARP / Random** | the pattern dice (below) |
 | **FX** | punch-ins. FX again: **Delay** (time, feedback, tone, amount). FX again: **Reverb** (room, decay, tone, amount). FX again: **Compressor** (comp, attack, release, gain). These three are the master's: a track's own sends are on MIX |
-| **GLO (Mix)** | the sum: level, compressor, drive, reverb (amount: right ROOM, left SPACE), with the B S M D rail. Tap a track or drum for its pan, drive, delay and reverb send; tap again for the sum. GLO again: **Setup**. Again: the final mix as a **spectrum** or a **goniometer** (any knob changes the view; on the goniometer ALGORITHM pans what is picked) |
+| **GLO (Mix)** | the sum: level, compressor, drive, reverb (amount: right ROOM, left SPACE), with the B S M D rail. Tap a track or drum for its pan, drive, delay and reverb send; tap again for the sum. GLO again: **Setup**. Again: the final mix as a **spectrum**. Again: the **Imager** page, the master's stereo image; tap B S M or a drum key to see that track or drum alone (D itself is its kick: no pan, width or Stereoize on D as a whole); tap it again: the master. Knob 1 pans it (on the master, which has no pan, it is **Bass mono**: OFF on the left, then a smooth sweep of crossovers from 40 to 300 Hz, below which everything becomes mono, by a 24 dB/octave high-pass on the side signal only, so the mid and the sum to mono do not change; 120 to 150 Hz is the usual choice), knob 2 is its **Mid/Side** balance (the stereo width: 0 is mono, 100 as it is, 200 double), knob 3 **Stereoize** (a decorrelated copy of the mid in the side, so a mono sum stays as it was); with the master showing they work on the whole mix. Knob 4 swaps the readout between a Lissajous trace and **Polar Sample** (a dot per sample on a half disc: inside the 45 degree lines in phase, outside out of phase). ALGORITHM is level, as ever |
 | **Patterns** | 16 patterns; tap one to play it, hold one and press another to copy, hold one and press ENV to give it its own kit |
 | **Song** | a list of rows (see below) |
 | **Setup** | clock sync, USB out, palette, MIDI notes channel and more |
@@ -130,9 +130,10 @@ add a copy). B S M D and K S H P mute for that row. Tap C inserts a copy below; 
 shows beside the title. Whichever of Song and Patterns you opened last is what plays. Outside song mode, SEQ held and a white key picks that pattern from any page. Hold SEQ on the song page for fill
 song and more.
 
-**Keyboard.** Hold SCL on any page (or tap SCL again on Pitch): the 27 keys become a chromatic keyboard for the selected
-track, the screen shows a piano under a KEYBOARD banner. OCT- / OCT+ shift an octave, KNOB 1 picks the track, KNOB 2 the
-octave (±3). With REC on and playing, notes land on the nearest step with their pitch. FX held still fires punch-ins.
+**Keyboard.** Tap SCL on any page to switch between step mode (the white keys are the steps) and keyboard mode (a message says
+which; the screen stays). In keyboard mode the 27 keys play the selected track chromatically, OCT- / OCT+ shift an octave
+(±3). On HOME and ARP a key sets the note of the selected step instead (SELECT moves it). With REC on and playing, notes
+land on the nearest step with their pitch. FX held still fires punch-ins. PATTERNS, SONG and the library keep their keys.
 
 **The dice (ARP).** Tap ARP to roll the notes of the picked track or drum; hold it for a new sound on it
 (D: all four drums; M also gets perc sounds). Styles: four, break, euclid, electro,

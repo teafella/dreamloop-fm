@@ -26,7 +26,6 @@ static uint8_t key_used[NKEYS], key_had[NKEYS], btn_used[NBTN];
 static uint8_t edit_held;                            /* EDIT is down: the knobs pick the edit page */
 static void kit_ask_all(int src);
 static void keys_octave(int d);
-static uint8_t scl_was PL_POOL;                          /* SCL went down on PITCH already */
 static int8_t keys_on PL_POOL, keys_oct PL_POOL, keys_last PL_POOL;   /* the keyboard (see keys_toggle_to) */
 static int white_of[NKEYS], black_of[NKEYS];     /* note key -> white index / black index, -1 */
 static uint32_t both_at;                         /* OCT- and OCT+ both down since */
@@ -38,11 +37,11 @@ static uint32_t undo_at;
 #define TAP_MS 450u
 
 static const char *const PAGE_NAMES[NPAGES] = {
-    "STEP", "TRACKS", "PITCH", "FILTER 1", "ENV 1", "FILTER 2", "ENV 2", "SYNTH", "RANDOM", "PUNCH-IN", "DELAY", "REVERB", "COMPRESSOR", "MIX", "PATTERNS", "SONG",
-    "LIBRARY", "SETUP", "LFO 1", "LFO 2", "SPECTRUM"};
-static uint8_t scope_view;                           /* GLO's third page: SV_* (a knob turns it) */
-static uint32_t scope_turned;
-int ui_scope_view(void) { return scope_view; }
+    "STEP", "TRACKS", "FILTER 1", "ENV 1", "FILTER 2", "ENV 2", "SYNTH", "RANDOM", "PUNCH-IN", "DELAY", "REVERB", "COMPRESSOR", "MIX", "PATTERNS", "SONG",
+    "LIBRARY", "SETUP", "LFO 1", "LFO 2", "SPECTRUM", "IMAGER"};
+static uint8_t imager_polar;                         /* IMAGER: knob 4 swaps Lissajous and Polar Sample */
+static uint32_t imager_turned;
+int ui_scope_view(void) { return U.page != PG_GONIO ? SV_SPECTRUM : imager_polar ? SV_POLAR : SV_GONIO; }
 static int8_t lfo_set PL_POOL;                       /* LFO: which of the two on each (0, 1): the LFO key swaps them */
 int ui_lfo_set(void) { return lfo_set; }
 const char *page_name(int p)
@@ -53,13 +52,12 @@ const char *page_name(int p)
         lfo_name_buf[4] = (char)('1' + lfo_set);
         return lfo_name_buf;
     }
-    if (p == PG_SCOPE && scope_view == SV_GONIO) return "GONIOMETER";
     return PAGE_NAMES[pl_clampi(p, 0, NPAGES - 1)];
 }
 
 /* the page map, as on the Playdate: rows of step pages, sound pages, the mix and setup, the arrangement */
 const int8_t NAV_SLOT[16] = {
-    PG_STEP, PG_TRACK, PG_PITCH, PG_LFO2,
+    PG_STEP, PG_TRACK, PG_SCOPE, PG_LFO2,
     PG_FILTER, PG_SYNTH, PG_RANDOM, PG_LFO,
     PG_FX, PG_MIX, NAV_TEMPO, PG_SETUP,
     NAV_HELP, PG_PATTERN, PG_SONG, PG_LIB,
@@ -69,14 +67,13 @@ const char *nav_info(int slot)
 {
     switch (NAV_SLOT[slot & 15]) {
     case PG_STEP: return "Length, ratchet, chance";
-    case PG_PITCH: return "The note of each step";
     case PG_LFO2: return "Two waves on each";
     case PG_TRACK: return "Length, speed, slide";
     case PG_FILTER: return "Filters and envelopes";
     case PG_SYNTH: return "Shape the sounds";
     case PG_RANDOM: return "Roll grooves and kits";
     case PG_FX: return "Hold; again: delay, verb";
-    case PG_MIX: return "Level, comp, drive, verb; B S M D: the track";
+    case PG_MIX: return "Level, tempo, drive, scale; B S M D: the track";
     case NAV_TEMPO: return "Tempo and swing";
     case PG_SETUP: return "Colours, USB, LEDs, sync";
     case NAV_HELP: return "How it all works";
@@ -94,7 +91,6 @@ const char *page_button(int p, int *twice)
     *twice = 0;
     switch (p) {
     case PG_STEP: *twice = 2; return "HOME";
-    case PG_PITCH: return "SCL";
     case PG_LFO2: *twice = 2; return "LFO";
     case PG_LFO: *twice = 2; return "LFO";
     case PG_TRACK: *twice = 2; return "HOME";
@@ -107,7 +103,7 @@ const char *page_button(int p, int *twice)
     case PG_FX: case PG_DELAY: case PG_VERB: case PG_COMP: return "FX";
     case PG_MIX: *twice = 2; return "GLO";
     case PG_SETUP: *twice = 2; return "GLO";
-    case PG_SCOPE: *twice = 2; return "GLO";
+    case PG_SCOPE: case PG_GONIO: *twice = 2; return "GLO";
     case PG_PATTERN: *twice = 2; return "SEQ";
     case PG_SONG: *twice = 2; return "SEQ";
     case PG_LIB: *twice = 1; return "SAVE";
@@ -131,7 +127,8 @@ const char *page_again(int p)
     case PG_COMP: return "FX again: Punch-in";
     case PG_MIX: return "GLO again: Setup";
     case PG_SETUP: return "GLO again: Spectrum";
-    case PG_SCOPE: return "GLO again: Mix";
+    case PG_SCOPE: return "GLO again: Imager";
+    case PG_GONIO: return "GLO again: Mix";
     case PG_PATTERN: return "SEQ again: Song";
     case PG_SONG: return "SEQ again: Patterns, hold: fill";
     case PG_LIB: return "SAVE again: save";
@@ -142,6 +139,8 @@ const char *page_again(int p)
 }
 
 static void go_page(int p);
+static int select_turn(int d);
+static void scale_turn(int d);
 
 static void nav_go(int slot)
 {
@@ -191,8 +190,8 @@ void ui_mark_dirty(void)
 
 static int is_step_page(int p)
 {
-    return p == PG_STEP || p == PG_PITCH || p == PG_TRACK || IS_ENV_PAGE(p) || p == PG_SYNTH || p == PG_RANDOM ||
-           p == PG_MIX || p == PG_SETUP || p == PG_SCOPE;
+    return p == PG_STEP || p == PG_TRACK || IS_ENV_PAGE(p) || p == PG_SYNTH || p == PG_RANDOM ||
+           p == PG_MIX || p == PG_SETUP || IS_SCOPE(p);
 }
 
 void ui_init(void)
@@ -279,12 +278,11 @@ static void go_page(int p)
     if (p == U.page) return;
     if (p == PG_SONG) song_mode(1);
     else if (p == PG_PATTERN) song_mode(0);
-    if (p != PG_PITCH) keys_on = 0;                   /* the keyboard belongs to PITCH */
     if ((p == PG_LFO || p == PG_LFO2) && !ui_on_lfo()) { lfo_pick = 0; lfo_set = p == PG_LFO2; }   /* LFO: all tracks, until B S M D picks one */
     U.hdr_focus_t = now_ms;                           /* a cut; the header shows the new page's name, big, the pip glides */
     U.page = p;
     U.full_redraw = 1;
-    if (p == PG_MIX) mix_pick = 0;                    /* MIX: the sum, likewise */
+    if (p == PG_MIX || p == PG_GONIO) mix_pick = 0;   /* MIX, the imager: the sum, likewise */
     if (p == PG_LIB) {                                 /* the open song, else the first free slot */
         int k, bpm, pats;
         U.lib_sel = SET.lib_open ? SET.lib_open - 1 : 0;
@@ -651,17 +649,12 @@ static void edit_steps(int knob, int d)
 {
     step_t *t[STEPS], *last = &CH[Q.cur].last;
     int n = 0, i, changed = 0;
-    if (U.page == PG_PITCH && knob > 1) return;
     if (target_mask()) { undo_touch(U_TRACK, Q.cur_slot, cur_lane()); n = edit_targets(t); }
     for (i = -1; i < n; i++) {                       /* -1: the next note follows the edit */
         step_t *st = i < 0 ? last : t[i];
         step_t before = *st;
         if (i < 0 && n) continue;
         switch (U.page) {
-        case PG_PITCH:
-            if (knob == 0) pit_turn(st, i < 0 ? -1 : (int)(st - cur_steps()), d);
-            else st->pit = (int8_t)pl_clampi(st->pit + d * 12, PIT_LO, PIT_HI);
-            break;
         default:                                     /* STEP: how the hit comes */
             if (knob == 0) st->len = (int8_t)pl_clampi(st->len + d, 1, 12);   /* (level: ALGORITHM) */
             else if (knob == 1) {                    /* ratchet: 1 2 3 4 6 */
@@ -688,7 +681,7 @@ static void edit_steps(int knob, int d)
 /* a step held + OCT- / OCT+: its note earlier / later by an eighth of a step */
 static int can_nudge(void)
 {
-    return (U.page == PG_STEP || U.page == PG_PITCH) && !ui_keys() && U.held_steps && target_mask();
+    return U.page == PG_STEP && !ui_keys() && U.held_steps && target_mask();
 }
 
 static void nudge(int d)
@@ -810,16 +803,13 @@ static void verb_turn(int step)
     S.mix.verb = (uint8_t)(v >= 0 ? v : 100 - v);
 }
 
+static void gonio_turn(int k, int d);
+int ui_imager_sel(void);
 static void knob(int k, int d)
 {
     if (k == 3 && fx_any_live() && Q.focus_fx >= 0) {   /* an effect held: KNOB 4 is its amount, on every page */
         fx_bend(Q.focus_fx, (float)d / 24.0f);
         ui_mark_dirty();
-        return;
-    }
-    if (ui_keys() && k < 2) {                        /* the keyboard: KNOB 1 the track, KNOB 2 the octave */
-        if (k == 0) { Q.cur = (uint8_t)pl_clampi(Q.cur + (d > 0 ? 1 : -1), 0, NTRK - 1); U.full_redraw = 1; }
-        else keys_octave(d > 0 ? 1 : -1);
         return;
     }
     peek_update();
@@ -828,7 +818,7 @@ static void knob(int k, int d)
         return;
     }
     switch (U.page) {
-    case PG_STEP: case PG_PITCH:
+    case PG_STEP:
         edit_steps(k, d);
         break;
     case PG_TRACK: {                                 /* TRACKS: the selected lane (a track or drum key picks it;
@@ -957,7 +947,7 @@ static void knob(int k, int d)
         const int sel = ui_mix_sel();
         if (sel) {                                    /* a drum: that part of D, on top of D's own */
             tmix_t *t = sel >= LFO_DRUM ? &MX.pmix[sel - LFO_DRUM] : &MX.tmix[sel - 1];
-            if (k == 0) t->pan = (int8_t)pl_clampi(t->pan + (d > 0 ? 1 : -1), -8, 8);
+            if (k == 0) { if (sel != TRK_PERC + 1) t->pan = (int8_t)pl_clampi(t->pan + (d > 0 ? 1 : -1), -8, 8); }   /* (not D as a whole) */
             else {                                    /* (the level is ALGORITHM's) */
                 uint8_t *v = k == 1 ? &t->drive : k == 2 ? &t->dly : &t->verb;
                 *v = (uint8_t)pl_clampi(*v + step, 0, 100);
@@ -965,9 +955,10 @@ static void knob(int k, int d)
             }
             if (part >= 0) key_used[BLACK_KEY[BK_S1 + part]] = 1;
             if (h >= 0) key_used[BLACK_KEY[BK_K + h]] = 1;
-        } else if (k == 3) verb_turn(step);
+        } else if (k == 3) scale_turn(d);
+        else if (k == 1) S.bpm = (uint8_t)pl_clampi(S.bpm + (d > 2 || d < -2 ? d * 3 : d), 40, 240);
         else {
-            uint8_t *v = k == 0 ? &S.mix.vol : k == 1 ? &S.mix.comp : &S.mix.drive;
+            uint8_t *v = k == 0 ? &S.mix.vol : &S.mix.drive;
             *v = (uint8_t)pl_clampi(*v + step, 0, 100);
         }
         mix_send();
@@ -980,11 +971,8 @@ static void knob(int k, int d)
     case PG_SONG:
         song_knob(k, d);
         break;
-    case PG_SCOPE:                                    /* any knob: the next view (one a flick) */
-        if (now_ms - scope_turned < 180u) break;
-        scope_turned = now_ms;
-        scope_view = (uint8_t)((scope_view + (d > 0 ? 1 : NSCOPEVIEWS - 1)) % NSCOPEVIEWS);
-        U.full_redraw = 1;
+    case PG_GONIO:                                    /* the pan, the stereo width, Stereoize: of what is picked, else the master */
+        gonio_turn(k, d);
         break;
     case PG_SETUP:
         if (k == 0) {                    /* the palettes, each plain and inverted: twice as many looks */
@@ -1025,6 +1013,55 @@ static void algo_turn(int d)
     if (part >= 0) key_used[BLACK_KEY[BK_S1 + part]] = 1;   /* (a key held for it: no tap on release) */
     if (h >= 0) key_used[BLACK_KEY[BK_K + h]] = 1;
     mix_send();
+}
+
+/* what the IMAGER page works on: 0 the master, a track, or a drum; D as a whole is the kick (no pan or width on the meta channel) */
+int ui_imager_sel(void)
+{
+    const int sel = ui_mix_sel();
+    return sel == TRK_PERC + 1 ? LFO_DRUM : sel;
+}
+
+/* the IMAGER page: knob 1 the pan, knob 2 the stereo width (0 mono .. 100 as it is .. 200), knob 3 Stereoize, of
+ * the track or drum picked (as on MIX), else the master (no pan there); the page shows that sound alone; knob 4: the readout */
+void ui_gonio_values(int *pan, int *width, int *stz)
+{
+    const int sel = ui_imager_sel();
+    if (!sel) { *pan = 0; *width = S.mix.width; *stz = S.mix.stz; }
+    else {
+        const tmix_t *t = sel >= LFO_DRUM ? &MX.pmix[sel - LFO_DRUM] : &MX.tmix[sel - 1];
+        *pan = t->pan; *width = t->width; *stz = t->stz;
+    }
+}
+static void gonio_turn(int k, int d)
+{
+    const int sel = ui_imager_sel(), part = parts_held(), h = tracks_held(), step = (d > 1 || d < -1) ? d * 4 : d * 2;
+    tmix_t *tm = !sel ? 0 : sel >= LFO_DRUM ? &MX.pmix[sel - LFO_DRUM] : &MX.tmix[sel - 1];
+    if (k == 3) {                                    /* one flick, one swap */
+        if (now_ms - imager_turned < 180u) return;
+        imager_turned = now_ms;
+        imager_polar ^= 1;
+        U.full_redraw = 1;
+        return;
+    }
+    if (k == 0 && !tm) {                             /* the master has no pan: knob 1 is the bass mono crossover */
+        S.mix.bmono = (uint8_t)pl_clampi(S.mix.bmono + (d > 1 || d < -1 ? d * 2 : d), 0, BM_N - 1);
+        mix_send();
+        U.full_redraw = 1;
+        ui_mark_dirty();
+        return;
+    }
+    if (k == 0) {
+        tm->pan = (int8_t)pl_clampi(tm->pan + pl_clampi(d, -3, 3), -8, 8);   /* (a detent a step; a fast turn, a few) */
+    } else {
+        uint8_t *v = k == 1 ? (tm ? &tm->width : &S.mix.width) : (tm ? &tm->stz : &S.mix.stz);
+        *v = (uint8_t)pl_clampi(*v + step, 0, k == 1 ? 200 : 100);
+    }
+    if (part >= 0) key_used[BLACK_KEY[BK_S1 + part]] = 1;
+    if (h >= 0) key_used[BLACK_KEY[BK_K + h]] = 1;
+    mix_send();
+    U.full_redraw = 1;
+    ui_mark_dirty();
 }
 
 /* OCT- held: ALGORITHM turns the delay send of what is picked; OCT+ held: its reverb send */
@@ -1439,7 +1476,7 @@ void ui_grid_amount(int on, float level)
 void ui_grid_play(void)
 {
     seq_toggle();
-    if (U.page != PG_SCOPE) toast(Q.playing ? "play" : "stop");   /* (its readout stays clean) */
+    if (!IS_SCOPE(U.page)) toast(Q.playing ? "play" : "stop");   /* (its readout stays clean) */
 }
 
 static void track_pad(int ch, int keys)        /* keys: the FM-1's own black key (no preview while it plays) */
@@ -1548,9 +1585,12 @@ static void sound_pad(int n)
 /* ------------------------------------------------------------ keys */
 
 /* the number key held (a part of D, on the mixer), -1 none */
+static int fx_mode(void);
+static int keys_block(void) { return ui_keys() && !fx_mode(); }   /* (keyboard mode: a held key is a note, not a track or a drum) */
 int parts_held(void)
 {
     int i;
+    if (keys_block()) return -1;
     for (i = 0; i < 4; i++) if ((prev.keys >> BLACK_KEY[BK_S1 + i]) & 1u) return i;
     return -1;
 }
@@ -1559,6 +1599,7 @@ int parts_held(void)
 int tracks_held(void)
 {
     int i;
+    if (keys_block()) return -1;
     for (i = 0; i < NTRK; i++) if ((prev.keys >> BLACK_KEY[BK_K + i]) & 1u) return i;
     return -1;
 }
@@ -1566,22 +1607,116 @@ int tracks_held(void)
 static int fx_mode(void) { return IS_FX_PAGE(U.page) || ((prev.buttons >> B_FX) & 1u); }
 int ui_fx_held(void) { return (prev.buttons >> B_FX) & 1u; }
 
-/* the keyboard (2.2): SCL again on PITCH. The 27 keys play the selected track chromatically, the C key (the
- * eighth from the left) its own note; OCT- / OCT+ shift an octave, KNOB 1 picks the track, KNOB 2 the octave,
- * KNOB 3 and 4 stay the next note's bend (filter on a synth). REC on and playing: recorded onto the nearest step,
- * with its note. FX held: the punch-ins, as always. Another page or SCL again: the sequencer keys. */
-int ui_keys(void) { return keys_on && U.page == PG_PITCH; }
+/* ---- the scale: auto (found in the notes of B, S and M) or chosen on the master's knob 4 */
+static const char *const SCALE_NAMES[NSCALES] = {"major", "minor", "dorian", "phryg", "lydian", "mixo", "harm min", "pent min", "pent maj"};
+static unsigned scale_mask(int mode, int root)
+{
+    static const int8_t IV[NSCALES][7] = {{0, 2, 4, 5, 7, 9, 11}, {0, 2, 3, 5, 7, 8, 10}, {0, 2, 3, 5, 7, 9, 10}, {0, 1, 3, 5, 7, 8, 10},
+                                          {0, 2, 4, 6, 7, 9, 11}, {0, 2, 4, 5, 7, 9, 10}, {0, 2, 3, 5, 7, 8, 11}, {0, 3, 5, 7, 10, -1, -1},
+                                          {0, 2, 4, 7, 9, -1, -1}};
+    unsigned m = 0;
+    int i;
+    for (i = 0; i < 7; i++) if (IV[mode][i] >= 0) m |= 1u << ((IV[mode][i] + root) % 12);
+    return m;
+}
+static int scale_auto(int *root, int *mode)       /* the best fit for the notes of the pattern's B, S and M; 0 if there are few */
+{
+    int cnt[12] = {0}, tot = 0, t, i, r, m, best = -1, bs = 0;
+    for (t = 0; t < 3; t++) {
+        const track_t *tr = &S.pat[Q.cur_slot].t[t];
+        for (i = 0; i < trk_len(tr); i++) {
+            const step_t *s = trk_step(tr, i);
+            if (s->on) { cnt[((s->pit % 12) + 12) % 12]++; tot++; }
+        }
+    }
+    if (tot < 4) return 0;
+    for (r = 0; r < 12; r++)
+        for (m = 0; m < 7; m++) {
+            const unsigned mk = scale_mask(m, r);
+            int sc = cnt[r], p;
+            for (p = 0; p < 12; p++) sc += (mk >> p) & 1u ? 2 * cnt[p] : -3 * cnt[p];
+            if (best < 0 || sc > bs) { best = r * 16 + m; bs = sc; }
+        }
+    *root = best / 16; *mode = best % 16;
+    return 1;
+}
+int ui_scale_text(char *out, int n, float *frac)
+{
+    int r, m;
+    const int sc = S.mix.scale;
+    if (sc) {
+        g_fmt(out, n, "%s %s", NOTE_NAMES[(sc - 1) % 12], SCALE_NAMES[(sc - 1) / 12]);
+        *frac = (float)sc / (NSCALES * 12);
+    } else {
+        if (scale_auto(&r, &m)) g_fmt(out, n, "auto: %s %s", NOTE_NAMES[r], SCALE_NAMES[m]);
+        else pl_strncpy(out, "auto", (size_t)n);
+        *frac = 0.0f;
+    }
+    return sc;
+}
+static void scale_turn(int d)
+{
+    const int a = d > 2 || d < -2 ? 12 : 1;          /* (a fast turn: a whole mode at a time) */
+    S.mix.scale = (uint8_t)pl_clampi(S.mix.scale + (d > 0 ? a : -a), 0, NSCALES * 12);
+}
+
+/* ---- SELECT: on a page of steps (HOME, ARP) the step being edited, over the edges onto the other pages of the track;
+ * on a page with a track picked (TRACKS, the sound pages, MIX, the imager, LFO) the track or drum, the master (MIX,
+ * IMAGER) or all tracks (LFO) among them. Anywhere else: the tempo (0 is returned). */
+static int select_turn(int d)
+{
+    const int up = d > 0;
+    if (U.help || U.nav || ui_fx_held()) return 0;
+    switch (U.page) {
+    case PG_STEP: case PG_RANDOM: {                    /* the step: past an edge, the next page of the track */
+        const track_t *tr = &S.pat[Q.cur_slot].t[cur_lane()];
+        const int len = trk_len(tr);
+        int a = ui_page(cur_lane()) * STEPS + U.cursor + d;
+        a = ((a % len) + len) % len;
+        U.view = a / STEPS;
+        U.cursor = a % STEPS;
+        U.held_steps = 0;
+        U.full_redraw = 1;
+        return 1;
+    }
+    case PG_MIX: case PG_GONIO: {                      /* the master, B S M D, the drums */
+        do mix_pick = (int8_t)((mix_pick + (up ? 1 : 8)) % 9); while (U.page == PG_GONIO && mix_pick == TRK_PERC + 1);
+        if (mix_pick) pick_focus(mix_pick);
+        break;
+    }
+    case PG_LFO: case PG_LFO2:                         /* all tracks, B S M D, the drums */
+        lfo_pick = (int8_t)((lfo_pick + (up ? 1 : 8)) % 9);
+        if (lfo_pick) pick_focus(lfo_pick);
+        break;
+    case PG_TRACK: case PG_SYNTH: case PG_FILTER: case PG_ADSR: case PG_FILTER2: case PG_ENV2: {   /* B S M, D as a whole (TRACKS), its drums */
+        const int dall = U.page == PG_TRACK;
+        int idx = Q.cur != TRK_PERC ? Q.cur : (Q.drums_all && dall) ? 3 : 4 + (CH[TRK_PERC].last.snd & 3);
+        do idx = (idx + (up ? 1 : 7)) % 8; while (!dall && idx == 3);
+        pick_focus(idx <= 3 ? idx + 1 : LFO_DRUM + idx - 4);
+        U.held_steps = 0;
+        break;
+    }
+    default: return 0;
+    }
+    U.full_redraw = 1;                                 /* (the page says which one: no message) */
+    return 1;
+}
+
+/* the keyboard: SCL turns it on and off on any page, the screen stays (a message says so). The 27 keys then play the
+ * selected track chromatically, the C key (the eighth from the left) its own note; OCT- / OCT+ shift an octave.
+ * On HOME and ARP they set the note of the selected step instead (SELECT moves it). REC on and playing: recorded
+ * onto the nearest step, with its note. FX held: the punch-ins, as always. On PATTERNS, SONG and LIBRARY the keys
+ * keep their jobs. */
+int ui_keys(void) { return keys_on && U.page != PG_PATTERN && U.page != PG_SONG && U.page != PG_LIB; }
 int ui_keys_oct(void) { return keys_oct; }
 int ui_keys_last(void) { return keys_last; }
-static int keys_live(void) { return ui_keys() && !fx_mode(); }
+static int keys_live(void) { return ui_keys() && !fx_mode() && !U.nav && !U.help; }
 static int keys_pit(int key) { return pl_clampi(key - 7 + keys_oct * 12, -KEYS_RANGE, KEYS_RANGE); }
 static void keys_toggle_to(int on)
 {
-    if (on && U.page != PG_PITCH) go_page(PG_PITCH);
     keys_on = (int8_t)on;
     keys_last = -1;
-    toast(keys_on ? "keys: play notes" : "keys: steps");
-    U.full_redraw = 1;
+    toast(keys_on ? (U.page == PG_STEP || U.page == PG_RANDOM ? "keyboard mode: notes for the step" : "keyboard mode: play notes") : "step mode");
 }
 static void keys_octave(int d)
 {
@@ -1595,6 +1730,17 @@ static void keys_note(int key)
 {
     int ch = Q.cur;
     keys_last = (int8_t)key;
+    if (U.page == PG_STEP || U.page == PG_RANDOM) {     /* HOME, ARP: the selected step gets the note (one placed, if empty) */
+        const int w = U.cursor, pit = pl_clampi(keys_pit(key), PIT_LO, PIT_HI), was_on = cur_steps()[w].on;
+        undo_touch(U_TRACK, Q.cur_slot, cur_lane());
+        if (!was_on) { step_put(view_base() + w, 0); U.pop[w] = 0; }       /* (set, not played) */
+        cur_steps_w()[w].pit = (int8_t)pit;
+        if (!Q.playing) preview(cur_lane(), &cur_steps()[w]);                 /* (stopped: you hear it; playing: it is just set) */
+        U.pad_flash[ch] = 6;
+        ui_mark_dirty();
+        U.full_redraw = 1;
+        return;
+    }
     U.pad_flash[ch] = 6;
     seq_hit_pit(keys_pit(key));
     if (rec && Q.playing) {                           /* live recording, as the pads: one take, one undo */
@@ -1837,36 +1983,25 @@ static void black_down(int b, int key)
 static void black_up(int b, int key, uint32_t held)
 {
     if (b <= BK_S4 && IS_SEL_PAGE(U.page)) {           /* a tap picks it, again: the sum */
-        char msg[24];
         const int n = b >= BK_S1 ? LFO_DRUM + b - BK_S1 : b + 1;
         if (key_used[key]) return;
         mix_pick = (int8_t)(mix_pick != n ? n : 0);
-        if (mix_pick) {
-            pick_focus(mix_pick);
-            g_fmt(msg, sizeof msg, "%s: %s", U.page == PG_MIX ? "Mix" : "Send", mix_pick >= LFO_DRUM ? part_name(mix_pick - LFO_DRUM) : trk_name(mix_pick - 1));
-        } else pl_strncpy(msg, U.page == PG_MIX ? "Mix: master" : "Send: master", sizeof msg);
-        toast(msg);
+        if (mix_pick) pick_focus(mix_pick);             /* (the page says which: no message) */
         U.full_redraw = 1;
         return;
     }
     if (b <= BK_P && ui_on_lfo()) {                    /* a tap picks the track, again: all tracks (a hold: knobs) */
-        char msg[24];
         if (key_used[key]) return;
         lfo_pick = (int8_t)(lfo_pick == b + 1 ? 0 : b + 1);
         if (lfo_pick) pick_focus(lfo_pick);
-        if (lfo_pick) g_fmt(msg, sizeof msg, "LFO: %s", trk_name(b)); else pl_strncpy(msg, "LFO: all tracks", sizeof msg);
-        toast(msg);
         U.full_redraw = 1;
         return;
     }
     if (b >= BK_S1 && b <= BK_S4 && ui_on_lfo()) {        /* a tap picks the drum, again: D as a whole */
-        char msg[24];
         const int n = LFO_DRUM + b - BK_S1;
         if (key_used[key]) return;
         lfo_pick = (int8_t)(lfo_pick == n ? TRK_PERC + 1 : n);
         pick_focus(lfo_pick);
-        g_fmt(msg, sizeof msg, "LFO: %s", lfo_pick == n ? part_name(b - BK_S1) : trk_name(TRK_PERC));
-        toast(msg);
         U.full_redraw = 1;
         return;
     }
@@ -1895,18 +2030,17 @@ static void button_down(int b)
     switch (b) {
     case B_PLAY:
         seq_toggle();
-        if (U.page != PG_SCOPE) toast(Q.playing ? "play" : "stop");   /* (its readout stays clean) */
+        if (!IS_SCOPE(U.page)) toast(Q.playing ? "play" : "stop");   /* (its readout stays clean) */
         break;
     case B_REC:
         rec = !rec;
         toast(rec ? (IS_FX_PAGE(U.page) ? "rec: hold fx" : "rec: play the pads") : "rec off");
         break;
     case B_HOME: break;                               /* on release: STEP; held: the page map */
-    case B_SCL:
-        scl_was = U.page == PG_PITCH;
-        if (ui_keys()) { keys_toggle_to(0); btn_used[B_SCL] = 1; }   /* out of the keyboard: a plain press, at once */
-        else go_page(PG_PITCH);
-        break;   /* again, released: the keyboard; held: it too */
+    case B_SCL:                                       /* the keyboard, on and off, on any page */
+        keys_toggle_to(!keys_on);
+        btn_used[B_SCL] = 1;
+        break;
     case B_LFO:
         if (ui_on_lfo()) { lfo_set = (int8_t)(lfo_set ^ 1); go_page(lfo_set ? PG_LFO2 : PG_LFO); }   /* LFO 1, 2, 1 */
         else go_page(PG_LFO);
@@ -1923,7 +2057,7 @@ static void button_down(int b)
     case B_EDIT:
         if (U.page != PG_SYNTH) { go_page(PG_SYNTH); btn_used[B_EDIT] = 1; }
         break;                                       /* again: on release the next page (held: a knob picks) */
-    case B_GLO: go_page(U.page == PG_MIX ? PG_SETUP : U.page == PG_SETUP ? PG_SCOPE : PG_MIX); break;
+    case B_GLO: go_page(U.page == PG_MIX ? PG_SETUP : U.page == PG_SETUP ? PG_SCOPE : U.page == PG_SCOPE ? PG_GONIO : PG_MIX); break;
     case B_SEQ:                                   /* (on release: a white key held with it picks a pattern instead; */
         U.full_redraw = 1;                           /* (the keys light the patterns while it is down) */
         if (S.song_on && U.page != PG_SONG) { go_page(PG_SONG); btn_used[B_SEQ] = 1; }   /* in song mode, at once) */
@@ -2267,7 +2401,6 @@ static void button_up(int b, uint32_t held)
     if (b == B_FX && !btn_used[B_FX] && held < TAP_MS)
         go_page(IS_FX_PAGE(U.page) && U.page != PG_COMP ? U.page + 1 : PG_FX);   /* again: DELAY, REVERB, COMPRESSOR */
     if (b == B_ARP && U.page == PG_RANDOM && !btn_used[B_ARP]) roll();
-    if (b == B_SCL && scl_was && U.page == PG_PITCH && !btn_used[B_SCL]) keys_toggle_to(!ui_keys());
     if (b == B_ENV && IS_ENV_PAGE(U.page) && !btn_used[B_ENV]) go_page(U.page == PG_ENV2 ? PG_FILTER : U.page + 1);
     if (b == B_EDIT && U.page == PG_SYNTH && !btn_used[B_EDIT]) { U.sub = (U.sub + 1) % lab_ncols(Q.cur, snd_cur()); U.full_redraw = 1; }
     if ((b == B_OCTDN || b == B_OCTUP) && !btn_used[b] && ui_keys()) keys_octave(b == B_OCTUP ? 1 : -1);
@@ -2513,11 +2646,6 @@ void ui_frame(const pl_input_t *real)
         btn_used[B_ENV] = 1;                         /* ENV held on FILTER or ADSR: another preset for this sound */
         new_sound();
     }
-    /* SCL held (from any page): the keyboard, on or off; the second press must not toggle it back */
-    if (((in->buttons >> B_SCL) & 1u) && !btn_used[B_SCL] && now_ms - btn_at[B_SCL] >= HOLD_MS) {
-        btn_used[B_SCL] = 1;
-        keys_toggle_to(!ui_keys());
-    }
     if (((in->buttons >> B_ARP) & 1u) && U.page == PG_RANDOM && !btn_used[B_ARP] && now_ms - btn_at[B_ARP] >= HOLD_MS) {
         btn_used[B_ARP] = 1;
         sound_roll();
@@ -2586,11 +2714,13 @@ void ui_frame(const pl_input_t *real)
     /* encoders */
     if (in->enc[E_SELECT]) {
         int d = in->enc[E_SELECT];
-        if (d > 2 || d < -2) d *= 3;
-        S.bpm = (uint8_t)pl_clampi(S.bpm + d, 40, 240);
-        U.overlay = OV_TEMPO;
-        U.overlay_until = now_ms + 1400u;
-        ui_mark_dirty();
+        if (!select_turn(d)) {                         /* (a page with nothing to select: the tempo, as ever) */
+            if (d > 2 || d < -2) d *= 3;
+            S.bpm = (uint8_t)pl_clampi(S.bpm + d, 40, 240);
+            U.overlay = OV_TEMPO;
+            U.overlay_until = now_ms + 1400u;
+            ui_mark_dirty();
+        }
     }
     if (in->enc[E_ALGO]) {
         step_t *t[STEPS];
@@ -2613,20 +2743,9 @@ void ui_frame(const pl_input_t *real)
         } else {
             const tmix_t *mx;
             char msg[40];
-            if (U.page == PG_SCOPE && scope_view == SV_GONIO) {   /* (there ALGORITHM places what is picked) */
-                const int part = parts_held(), h = tracks_held();
-                tmix_t *tm = ui_algo_mix();
-                tm->pan = (int8_t)pl_clampi(tm->pan + (in->enc[E_ALGO] > 0 ? 1 : -1), -8, 8);
-                if (part >= 0) key_used[BLACK_KEY[BK_S1 + part]] = 1;
-                if (h >= 0) key_used[BLACK_KEY[BK_K + h]] = 1;
-                mix_send();
-            } else algo_turn(in->enc[E_ALGO]);
+            algo_turn(in->enc[E_ALGO]);
             mx = ui_algo_mix();                             /* a popup at the bottom, the screen stays */
-            if (U.page == PG_SCOPE && scope_view == SV_GONIO) {
-                if (!mx->pan) g_fmt(msg, sizeof msg, "%s: pan C", mx == &MX.tmix[Q.cur] ? trk_name(Q.cur) : part_name(CH[TRK_PERC].last.snd & 3));
-                else g_fmt(msg, sizeof msg, "%s: pan %c%d", mx == &MX.tmix[Q.cur] ? trk_name(Q.cur) : part_name(CH[TRK_PERC].last.snd & 3),
-                           mx->pan < 0 ? 'L' : 'R', mx->pan < 0 ? -mx->pan : mx->pan);
-            } else g_fmt(msg, sizeof msg, "%s: gain %d%%  drive %d%%",
+            g_fmt(msg, sizeof msg, "%s: gain %d%%  drive %d%%",
                   mx == &MX.tmix[Q.cur] ? trk_name(Q.cur) : part_name(CH[TRK_PERC].last.snd & 3), mx->lev, mx->drive);
             toast(msg);
             U.overlay = OV_LEVEL;
@@ -2709,8 +2828,8 @@ static int lane_hit_now(int lane, uint32_t now, uint32_t sp)
 
 void ui_leds(void)
 {
-    static const uint8_t PAGE_BTN[NPAGES] = {B_HOME, B_HOME, B_SCL, B_ENV, B_ENV, B_ENV, B_ENV, B_EDIT, B_ARP, B_FX, B_FX, B_FX, B_GLO, B_SEQ, B_SEQ,
-                                              B_SAVE, B_GLO, B_LFO, B_LFO, B_GLO};
+    static const uint8_t PAGE_BTN[NPAGES] = {B_HOME, B_HOME, B_ENV, B_ENV, B_ENV, B_ENV, B_EDIT, B_ARP, B_FX, B_FX, B_FX, B_GLO, B_SEQ, B_SEQ,
+                                              B_SAVE, B_GLO, B_LFO, B_LFO, B_GLO, B_GLO};
     int i, w, beat;
     uint32_t sp = pl_f2u(seq_step_samples()), now = eng_now();
     uint8_t back = SET.leds ? LED_MID : LED_OFF;        /* the buttons' backlight: the printing reads on the black case (the glow is too faint) */
@@ -2788,6 +2907,18 @@ void ui_leds(void)
     }
     if (ui_keys() && !fx_mode()) {                   /* the keyboard: the white keys lit, the C keys brighter, the last note on */
         for (i = 0; i < NKEYS; i++) pl_leds[NBTN + i] = white_of[i] >= 0 ? ((i - 7) % 12 == 0 ? LED_ON : LED_MID) : LED_GLOW;
+        if (S.mix.scale) {                                /* a chosen scale: its notes lit, the rest dim */
+            const unsigned mk = scale_mask((S.mix.scale - 1) / 12, (S.mix.scale - 1) % 12);
+            for (i = 0; i < NKEYS; i++) {
+                const int pc = (((i - 7 + keys_oct * 12) % 12) + 12) % 12;
+                pl_leds[NBTN + i] = (mk >> pc) & 1u ? LED_ON : LED_GLOW;
+            }
+        }
+        if (U.page == PG_STEP || U.page == PG_RANDOM) {   /* HOME, ARP: the note the selected step plays, breathing */
+            const step_t *cs = &cur_steps()[U.cursor];
+            const int k = cs->pit + 7 - keys_oct * 12;
+            if (cs->on && k >= 0 && k < NKEYS) pl_leds[NBTN + k] = LED_BREATH;
+        }
         for (i = 0; i < NKEYS; i++) if ((prev.keys >> i) & 1u) pl_leds[NBTN + i] = LED_ON;
     }
     if (sync_rendering()) {              /* a recording of the song: the PLAY lamp says it is still going */

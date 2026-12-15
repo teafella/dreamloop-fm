@@ -316,6 +316,17 @@ static int lfo_used_same(int a, int b)
     return 1;
 }
 
+/* a pattern's stereo width and Stereoize, set to anything but the defaults? ('V') */
+static int stereo_set(int n)
+{
+    int i;
+    for (i = 0; i < NTRK + 4; i++) {
+        const tmix_t *m = i < NTRK ? &S.mx[n].tmix[i] : &S.mx[n].pmix[i - NTRK];
+        if (m->width != 100 || m->stz) return 1;
+    }
+    return 0;
+}
+
 /* the song's older sections hold one mix: the first pattern's. 'Z', at the end, the patterns whose own differs */
 static tmix_t *mix_at(int i) { return i < NTRK ? &S.mx[0].tmix[i] : &S.mx[0].pmix[i - NTRK]; }
 #define PMIX_N ((NTRK + 4) * 6 + NLANE + 1)
@@ -521,6 +532,21 @@ int store_song_encode(uint8_t *buf, int cap)
         }
         w8(&w, 0);
     }
+    for (n = 0, i = S.mix.width != 100 || S.mix.stz; n < SLOTS && !i; n++) i = stereo_set(n);
+    if (i) {                                       /* 'V': stereo width, Stereoize: the master's, then the patterns that have any */
+        w8(&w, 'V'); w8(&w, S.mix.width); w8(&w, S.mix.stz);
+        for (n = 0; n < SLOTS; n++) {
+            if (!stereo_set(n)) continue;
+            w8(&w, (uint8_t)(n + 1));
+            for (i = 0; i < NTRK + 4; i++) {
+                const tmix_t *m = i < NTRK ? &S.mx[n].tmix[i] : &S.mx[n].pmix[i - NTRK];
+                w8(&w, m->width); w8(&w, m->stz);
+            }
+        }
+        w8(&w, 0);
+    }
+    if (S.mix.scale) { w8(&w, 'K'); w8(&w, S.mix.scale); }      /* 'K': a chosen scale (auto: nothing) */
+    if (S.mix.bmono) { w8(&w, 'B'); w8(&w, S.mix.bmono); }      /* 'B': the bass mono crossover (off: nothing) */
     return w.bad ? -1 : w.n;
 }
 
@@ -890,6 +916,18 @@ int store_song_decode(const uint8_t *buf, int len)
                 }
             }
         }
+        if (!r.bad && r.at + 4 <= len && buf[r.at] == 'V') {   /* the stereo width and Stereoize (else: as they are) */
+            r.at++;
+            S.mix.width = (uint8_t)pl_clampi(r8(&r), 0, 200); S.mix.stz = (uint8_t)pl_clampi(r8(&r), 0, 100);
+            while (!r.bad && (n = r8(&r)) > 0 && n <= SLOTS) {
+                for (i = 0; i < NTRK + 4; i++) {
+                    tmix_t *m = i < NTRK ? &S.mx[n - 1].tmix[i] : &S.mx[n - 1].pmix[i - NTRK];
+                    m->width = (uint8_t)pl_clampi(r8(&r), 0, 200); m->stz = (uint8_t)pl_clampi(r8(&r), 0, 100);
+                }
+            }
+        }
+        if (!r.bad && r.at + 2 <= len && buf[r.at] == 'K') { S.mix.scale = (uint8_t)pl_clampi(buf[r.at + 1], 0, NSCALES * 12); r.at += 2; }
+        if (!r.bad && r.at + 2 <= len && buf[r.at] == 'B') { S.mix.bmono = (uint8_t)pl_clampi(buf[r.at + 1], 0, BM_N - 1); r.at += 2; }
     }
     return r.bad ? -1 : 0;
 }

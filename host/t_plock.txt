@@ -9,19 +9,12 @@ up w5
 wait 200
 stepv 0
 tmix
-echo --- PITCH: the note walks the key
+echo --- the keyboard: the note of the selected step
 tap SCL
 wait 100
-down w9
-turn K1 1
+tap w9
 stepv 0
-turn K1 1
-stepv 0
-turn K1 1
-stepv 0
-wait 500
-shot pl_pitch
-up w9
+tap SCL
 echo --- FILTER: a lock on the cutoff and on the type, a switch
 tap ENV
 wait 200

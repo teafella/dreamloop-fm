@@ -69,7 +69,8 @@ void sub_text(const step_t *st, char *s)
     s[n] = 0;
 }
 
-void step_place(int idx)
+void step_place(int idx) { step_put(idx, 1); }
+void step_put(int idx, int sound)                /* (sound 0: just set it, nothing is heard) */
 {
     step_t st = CH[Q.cur].last;
     undo_touch(U_TRACK, Q.cur_slot, cur_lane());
@@ -77,7 +78,7 @@ void step_place(int idx)
     st.dly = 0; st.met = 1; st.mph = 0; st.prob = 100; st.rat = 1;
     if (Q.cur == TRK_PERC) st.snd = (int8_t)(cur_lane() - TRK_PERC);
     *trk_step_w(&S.pat[Q.cur_slot].t[cur_lane()], idx) = st;
-    if (!Q.playing) seq_trigger(cur_lane(), &st, eng_now(), 1.0f);
+    if (sound && !Q.playing) seq_trigger(cur_lane(), &st, eng_now(), 1.0f);
 }
 
 /* ------------------------------------------------------------ parameter locks */
@@ -588,6 +589,11 @@ static int8_t mix_slot = -1;             /* whose mix the engine has */
 
 int mix_verb(void) { return S.mix.verb <= 100 ? S.mix.verb : -(pl_clampi(S.mix.verb, 101, 200) - 100); }
 
+int bm_hz(int v)                                  /* (120 to 150 Hz is the usual choice) */
+{
+    if (v <= 0) return 0;
+    return (int)(40.0f * pl_exp2f(2.9069f * (float)(pl_mini(v, BM_N - 1) - 1) / (float)(BM_N - 2)) + 0.5f);   /* 40 * 7.5 ^ (0..1) */
+}
 void mix_send(void)
 {
     mix_slot = (int8_t)Q.cur_slot;
@@ -604,6 +610,8 @@ void mix_send(void)
         const comp_t *cp = &S.comp;
         eng_set_comp(comp_atk_ms(COMP_ATK_DEF + cp->atk), comp_rel_ms(COMP_REL_DEF + cp->rel), (float)cp->gain);
     }
+    eng_set_stereo(ENG_NCH, (float)S.mix.width / 100.0f, (float)S.mix.stz / 100.0f);
+    eng_set_bassmono((float)bm_hz(S.mix.bmono));
     eng_set_echo_level((float)S.space.damt / 100.0f);
     eng_set_verb_level((float)S.space.vsend / 100.0f);
     for (c = 0; c < NTRK; c++) {
@@ -611,16 +619,17 @@ void mix_send(void)
         float g = (float)t->lev / 100.0f;
         if (c != TRK_PERC)
             eng_set_track(c, g > 0.0f ? pl_powf(g, 1.6f) : 0.0f, (float)t->pan / 8.0f, t->drive / 100.0f, t->verb / 100.0f);
-        if (c != TRK_PERC) eng_set_delay_send(c, t->dly / 100.0f);
+        if (c != TRK_PERC) { eng_set_delay_send(c, t->dly / 100.0f); eng_set_stereo(c, t->width / 100.0f, t->stz / 100.0f); }
     }
     for (c = 0; c < 4; c++) {                /* P1..P4: their own on top of P's */
         const tmix_t *a = &MX.tmix[TRK_PERC], *b = &MX.pmix[c];
         float g = (float)a->lev * (float)b->lev / 10000.0f;
         eng_set_track(TRK_PERC + c, g > 0.0f ? pl_powf(g, 1.6f) : 0.0f,
-                      (float)pl_clampi(a->pan + b->pan, -8, 8) / 8.0f,
+                      (float)b->pan / 8.0f,                 /* (D as a whole has no pan: each drum its own) */
                       (float)pl_clampi(a->drive + b->drive, 0, 100) / 100.0f,
                       (float)a->verb * (float)b->verb / 10000.0f);
         eng_set_delay_send(TRK_PERC + c, (float)pl_clampi(a->dly + b->dly, 0, 100) / 100.0f);
+        eng_set_stereo(TRK_PERC + c, (float)a->width * (float)b->width / 10000.0f, (float)pl_clampi(a->stz + b->stz, 0, 100) / 100.0f);
     }
     for (c = 0; c < NLANE; c++) eng_set_slide(c, (float)MX.slide[c] / 100.0f);
 }
@@ -630,8 +639,8 @@ void tmix_default(void)
     int n, c;
     pl_memset(S.mx, 0, sizeof S.mx);                  /* centre, no drive, no delay, no slide */
     for (n = 0; n < SLOTS; n++) {
-        for (c = 0; c < NTRK; c++) { S.mx[n].tmix[c].lev = 100; S.mx[n].tmix[c].verb = 100; }
-        for (c = 0; c < 4; c++) { S.mx[n].pmix[c].lev = 100; S.mx[n].pmix[c].verb = 100; }
+        for (c = 0; c < NTRK; c++) { S.mx[n].tmix[c].lev = 100; S.mx[n].tmix[c].verb = 100; S.mx[n].tmix[c].width = 100; }
+        for (c = 0; c < 4; c++) { S.mx[n].pmix[c].lev = 100; S.mx[n].pmix[c].verb = 100; S.mx[n].pmix[c].width = 100; }
         S.mx[n].swing = 50;
     }
 }
@@ -1007,7 +1016,7 @@ void song_new(void)
     S.song_on = 0;
     S.bpm = 120;
     for (k = 0; k < NFX; k++) S.fxamt[k] = fx_default_amt(k);
-    S.mix.vol = 80; S.mix.comp = 0; S.mix.drive = 0; S.mix.verb = 0;
+    S.mix.vol = 80; S.mix.comp = 0; S.mix.drive = 0; S.mix.verb = 0; S.mix.width = 100; S.mix.stz = 0; S.mix.scale = 0; S.mix.bmono = 0;
     S.space = SPACE_DEF;
     pl_memset(&S.comp, 0, sizeof S.comp);
     tmix_default();

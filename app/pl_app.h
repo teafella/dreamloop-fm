@@ -205,6 +205,9 @@ typedef struct { uint8_t shape, rate, tgt; int8_t dep; } lfo_t;   /* tgt LT_*; d
 /* ------------------------------------------------------------ the song state (saved) */
 typedef struct {
     uint8_t vol, comp, drive, verb;      /* 0..100; verb 101..200: SPACE 1..100 (older firmware: ROOM 100) */
+    uint8_t width, stz;                  /* the master's: width 0..200 (100 as it is, 0 mono), Stereoize 0..100 */
+    uint8_t scale;                       /* 0 auto (from the notes), else 1 + mode * 12 + root */
+    uint8_t bmono;                       /* bass mono: 0 off, else 1..48 (bm_hz) */
 } mix_t;
 
 typedef struct {                         /* the DELAY and REVERB pages (song-wide) */
@@ -235,6 +238,7 @@ typedef struct {                         /* 1.3: a track's place in the mix (son
     uint8_t drive, verb;                 /* 0..100: its own drive, its reverb send (100 = as before) */
     uint8_t floor;                       /* the drive set on the MIX page: ALGORITHM goes no lower */
     uint8_t dly;                         /* 0..100: its delay send (the echo) */
+    uint8_t width, stz;                  /* 0..200 (100 as it is, 0 mono); Stereoize 0..100 */
 } tmix_t;
 
 typedef struct {                         /* a pattern's mix */
@@ -252,6 +256,7 @@ typedef struct {
     uint8_t rep;                         /* 1..SONG_REP_MAX */
     uint8_t mute;                        /* bits 0..3: B S M D muted; bits 4..7: D's drums */
 } songrow_t;
+#define NSCALES 9                        /* major, minor, dorian, phrygian, lydian, mixolydian, harmonic minor, pentatonics */
 typedef struct { uint8_t n; songrow_t row[SONG_MAX]; } songlist_t;   /* n >= 1 */
 
 typedef struct {
@@ -402,7 +407,10 @@ uint16_t fx_engine_mask(uint16_t bits);
 /* steps */
 int pattern_bars(const pattern_t *p);    /* the bars its longest track takes to come round; 1 unless one is past 16 steps */
 step_t step_default(int ch);
+#define BM_N 49                          /* bass mono: 0 off, 1..48 a smooth run of crossovers, 40 to 300 Hz, an even ratio apart */
+int bm_hz(int v);                        /* the crossover for a bmono value, Hz (0: off) */
 void step_place(int idx);                /* a note from CH[cur].last */
+void step_put(int idx, int sound);       /* the same; sound 0: nothing is heard */
 #define NSUBS 21                         /* ALL, then every pattern of 2, 3 and 4 passes that is not a shorter one */
 int cond_index(const step_t *st);        /* 0..NSUBS-1 in SUBS */
 void cond_set(step_t *st, int c);
