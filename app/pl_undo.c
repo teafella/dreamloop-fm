@@ -3,32 +3,42 @@
  * pattern, one sound, the song, the fx lane, or a roll of the randomizer). 1.1: a pattern and a roll keep
  * the pattern's own kit with it; a sound is one of a pattern's kit (a = pattern * 4 + track). The target is copied
  * before an edit; once the edits pause it is kept if it really changed. Quick runs of edits on
- * the same target fold into one step. Four steps back, four forward. */
+ * the same target fold into one step.
+ * The steps lie one after another in one buffer, each only as long as its kind: those behind (to undo), then
+ * those ahead (to redo). There is room for three of the largest and up to 24 small ones; the oldest go when it
+ * is full, or when the step pool wants their pages (pl_pages.c). The newest step is always kept. */
+#include <stddef.h>
 #include "pl_app.h"
 #include "pl_port.h"
 #include "pl_gfx.h"
 
-#define UN 4
+#define UMAX 24                          /* steps held at most */
 #define RUN_MS 400u                      /* edits this close on one target are one step */
 #define SETTLE_MS 60u
 
 typedef union {
-    struct { track_t t; plock_t lk[NLOCK]; } trk;   /* (a track and its pattern's locks) */
+    struct { track_t t; plock_t lk[NLOCK]; uint8_t lkhi[NLOCK / 4]; } trk;   /* (a track and its pattern's locks) */
     pattern_t pat;
     struct { sound_t v; shape_t p; } snd;
     songlist_t song;
     fxstep_t lane[STEPS];
-    struct { pattern_t pat; sound_t kit[NTRK][4]; shape_t shape[NTRK][4]; uint8_t kown; pmix_t mx; } rnd;
+    struct { pattern_t pat; sound_t kit[NTRK][4]; shape_t shape[NTRK][4]; uint8_t kown; pmix_t mx; lfo_t lfo[NLFOS]; } rnd;
 } udata_t;
 
 typedef struct {
     uint8_t kind, a, b, fresh;
-    uint32_t t, seen;
-    udata_t d;
+    uint32_t t;
+    uint16_t off, len;                   /* its copy, in arena */
 } uent_t;
 
-static uent_t past[UN] PL_POOL, future[UN] PL_POOL, pend_e PL_POOL;
-static int npast, nfuture, has_pend;
+#define UBYTES (3 * ((sizeof(udata_t) + 3) & ~3u))
+static uint8_t arena[UBYTES] PL_POOL;
+static uent_t ent[UMAX] PL_POOL;
+static int nent, cur;                    /* entries; ent[0 .. cur-1] to undo, the rest to redo */
+static struct { uint8_t kind, a, b; uint32_t seen; udata_t d; } pend_e PL_POOL;
+static int has_pend;
+
+#define DATA(e) ((udata_t *)(void *)(arena + (e)->off))
 
 static int dsize(int kind)
 {
@@ -48,7 +58,8 @@ static void capture(int kind, int a, int b, udata_t *d)
     pl_memset(d, 0, sizeof *d);
     switch (kind) {
     case U_TRACK: pl_memcpy(&d->trk.t, &S.pat[a].t[b], sizeof d->trk.t);
-                  pl_memcpy(d->trk.lk, S.pat[a].lk, sizeof d->trk.lk); break;
+                  pl_memcpy(d->trk.lk, S.pat[a].lk, sizeof d->trk.lk);
+                  pl_memcpy(d->trk.lkhi, S.pat[a].lkhi, sizeof d->trk.lkhi); break;
     case U_SOUND: pl_memcpy(&d->snd.v, &S.kit[a >> 2][a & 3][b], sizeof d->snd.v);
                   pl_memcpy(&d->snd.p, &S.shape[a >> 2][a & 3][b], sizeof d->snd.p); break;
     case U_SONG: pl_memcpy(&d->song, &S.list, sizeof d->song); break;
@@ -59,24 +70,32 @@ static void capture(int kind, int a, int b, udata_t *d)
         pl_memcpy(d->rnd.shape, S.shape[a], sizeof d->rnd.shape);
         d->rnd.kown = S.kown[a];
         d->rnd.mx = S.mx[a];
+        pl_memcpy(d->rnd.lfo, S.lfo[a], sizeof d->rnd.lfo);
     }
 }
 
-static int changed(const uent_t *e)        /* in place (1.5: no second copy, RAM is short) */
+static int same_pattern(const pattern_t *p, const pattern_t *q)
 {
-    const udata_t *d = &e->d;
-    int a = e->a, b = e->b;
-    switch (e->kind) {
-    case U_TRACK: return pl_memcmp(&S.pat[a].t[b], &d->trk.t, sizeof d->trk.t) != 0 ||
-                         pl_memcmp(S.pat[a].lk, d->trk.lk, sizeof d->trk.lk) != 0;
+    int l;
+    for (l = 0; l < NLANE; l++) if (!trk_same(&p->t[l], &q->t[l])) return 0;
+    return !pl_memcmp(p->fx, q->fx, sizeof *p - offsetof(pattern_t, fx));
+}
+
+static int changed(int kind, int a, int b, const udata_t *d)   /* in place (1.5: no second copy, RAM is short) */
+{
+    switch (kind) {
+    case U_TRACK: return !trk_same(&S.pat[a].t[b], &d->trk.t) ||
+                         pl_memcmp(S.pat[a].lk, d->trk.lk, sizeof d->trk.lk) != 0 ||
+                         pl_memcmp(S.pat[a].lkhi, d->trk.lkhi, sizeof d->trk.lkhi) != 0;
     case U_SOUND: return pl_memcmp(&S.kit[a >> 2][a & 3][b], &d->snd.v, sizeof d->snd.v) != 0 ||
                          pl_memcmp(&S.shape[a >> 2][a & 3][b], &d->snd.p, sizeof d->snd.p) != 0;
     case U_SONG: return pl_memcmp(&S.list, &d->song, sizeof d->song) != 0;
     case U_LANE: return pl_memcmp(S.pat[a].fx, d->lane, sizeof d->lane) != 0;
     default:
-        return pl_memcmp(&S.pat[a], &d->rnd.pat, sizeof d->rnd.pat) != 0 || pl_memcmp(S.kit[a], d->rnd.kit, sizeof d->rnd.kit) != 0 ||
+        return !same_pattern(&S.pat[a], &d->rnd.pat) || pl_memcmp(S.kit[a], d->rnd.kit, sizeof d->rnd.kit) != 0 ||
                pl_memcmp(S.shape[a], d->rnd.shape, sizeof d->rnd.shape) != 0 || S.kown[a] != d->rnd.kown ||
-               pl_memcmp(&S.mx[a], &d->rnd.mx, sizeof d->rnd.mx) != 0;
+               pl_memcmp(&S.mx[a], &d->rnd.mx, sizeof d->rnd.mx) != 0 ||
+               pl_memcmp(S.lfo[a], d->rnd.lfo, sizeof d->rnd.lfo) != 0;
     }
 }
 
@@ -92,32 +111,69 @@ static void label(const uent_t *e, char *buf, int cap)
     }
 }
 
+/* take entry i out: the ones after it close up, their copies too */
+static void drop(int i)
+{
+    const int off = ent[i].off, len = ent[i].len;
+    int end = ent[nent - 1].off + ent[nent - 1].len, k;
+    for (k = off + len; k < end; k++) arena[k - len] = arena[k];
+    for (k = i + 1; k < nent; k++) { ent[k - 1] = ent[k]; ent[k - 1].off = (uint16_t)(ent[k - 1].off - len); }
+    nent--;
+    if (i < cur) cur--;
+}
+
+int undo_evict(void)
+{
+    if (cur > 1) drop(0);                      /* the oldest to undo */
+    else if (nent > cur) drop(nent - 1);       /* then the furthest to redo */
+    else if (cur && has_pend) drop(0);         /* the newest too, when a newer one is being made */
+    else return 0;
+    return 1;
+}
+
+void undo_count_pages(uint8_t *cnt)
+{
+    int i, l;
+    for (i = -1; i < nent; i++) {
+        const udata_t *d;
+        int kind;
+        if (i < 0) { if (!has_pend) continue; d = &pend_e.d; kind = pend_e.kind; }
+        else { d = DATA(&ent[i]); kind = ent[i].kind; }
+        if (kind == U_TRACK) page_count(&d->trk.t, cnt);
+        else if (kind == U_PATTERN || kind == U_RANDOM) for (l = 0; l < NLANE; l++) page_count(&d->rnd.pat.t[l], cnt);
+    }
+}
+
+static uent_t *top(void) { return cur ? &ent[cur - 1] : 0; }
+
 static void flush(void)                    /* keep the waiting copy if its target changed */
 {
-    if (has_pend && changed(&pend_e)) {
-        int i;
-        pend_e.t = now_ms;
-        pend_e.fresh = 1;
-        if (npast == UN) {
-            for (i = 1; i < UN; i++) past[i - 1] = past[i];
-            npast--;
-        }
-        past[npast++] = pend_e;
-        nfuture = 0;
+    if (has_pend && changed(pend_e.kind, pend_e.a, pend_e.b, &pend_e.d)) {
+        const int len = (dsize(pend_e.kind) + 3) & ~3;
+        uent_t *e;
+        int off;
+        while (nent > cur) nent--;             /* a new edit: nothing to redo any more */
+        while (cur && (cur == UMAX || ent[cur - 1].off + ent[cur - 1].len + len > (int)UBYTES)) drop(0);
+        off = cur ? ent[cur - 1].off + ent[cur - 1].len : 0;
+        e = &ent[cur++];
+        nent = cur;
+        e->kind = pend_e.kind; e->a = pend_e.a; e->b = pend_e.b;
+        e->t = now_ms;
+        e->fresh = 1;
+        e->off = (uint16_t)off; e->len = (uint16_t)len;
+        pl_memcpy(arena + off, &pend_e.d, (size_t)len);
     }
     has_pend = 0;
 }
 
 void undo_touch(int kind, int a, int b)
 {
+    uent_t *e = top();
     if (kind == U_SOUND) a = Q.cur_slot * 4 + (a & 3);   /* a sound of the pattern in use */
-    if (npast) {
-        uent_t *top = &past[npast - 1];
-        if (top->fresh && top->kind == kind && top->a == a && top->b == b && now_ms - top->t <= RUN_MS) {
-            top->t = now_ms;                       /* still the same run of edits */
-            has_pend = 0;
-            return;
-        }
+    if (e && e->fresh && e->kind == kind && e->a == a && e->b == b && now_ms - e->t <= RUN_MS) {
+        e->t = now_ms;                             /* still the same run of edits */
+        has_pend = 0;
+        return;
     }
     if (has_pend && pend_e.kind == kind && pend_e.a == a && pend_e.b == b) {
         pend_e.seen = now_ms;
@@ -126,26 +182,24 @@ void undo_touch(int kind, int a, int b)
     if (has_pend) flush();
     pend_e.kind = (uint8_t)kind; pend_e.a = (uint8_t)a; pend_e.b = (uint8_t)b;
     pend_e.seen = now_ms;
-    pend_e.fresh = 0;
     capture(kind, a, b, &pend_e.d);
     has_pend = 1;
 }
 
 /* the copy taken before the run of edits on this track that is still going (and the run kept going):
- * the humanize dice rolls each tap of a series from it, so the taps do not pile up. 0: none. */
+ * the humanize dice rolls each tap of a series from it, so the taps do not pile up. 0: none.
+ * (The pointer holds only until a page is written.) */
 const track_t *undo_track_base(int slot, int trk)
 {
+    uent_t *e = top();
     if (has_pend && pend_e.kind == U_TRACK && pend_e.a == slot && pend_e.b == trk) {
         pend_e.seen = now_ms;
         return &pend_e.d.trk.t;
     }
-    if (npast) {
-        uent_t *top = &past[npast - 1];
-        if (top->kind == U_TRACK && top->a == slot && top->b == trk) {
-            top->fresh = 1;                        /* the run goes on: the next edit folds into it */
-            top->t = now_ms;
-            return &top->d.trk.t;
-        }
+    if (e && e->kind == U_TRACK && e->a == slot && e->b == trk) {
+        e->fresh = 1;                              /* the run goes on: the next edit folds into it */
+        e->t = now_ms;
+        return &DATA(e)->trk.t;
     }
     return 0;
 }
@@ -153,17 +207,15 @@ const track_t *undo_track_base(int slot, int trk)
 /* the same for a whole pattern's copy (the humanize of all four drums) */
 const pattern_t *undo_pattern_base(int slot)
 {
+    uent_t *e = top();
     if (has_pend && pend_e.kind == U_PATTERN && pend_e.a == slot) {
         pend_e.seen = now_ms;
         return &pend_e.d.rnd.pat;
     }
-    if (npast) {
-        uent_t *top = &past[npast - 1];
-        if (top->kind == U_PATTERN && top->a == slot) {
-            top->fresh = 1;
-            top->t = now_ms;
-            return &top->d.rnd.pat;
-        }
+    if (e && e->kind == U_PATTERN && e->a == slot) {
+        e->fresh = 1;
+        e->t = now_ms;
+        return &DATA(e)->rnd.pat;
     }
     return 0;
 }
@@ -172,13 +224,13 @@ const pattern_t *undo_pattern_base(int slot)
 void undo_break(void)
 {
     if (has_pend) flush();
-    if (npast) past[npast - 1].fresh = 0;
+    if (cur) ent[cur - 1].fresh = 0;
 }
 
 void undo_tick(void)
 {
     if (has_pend && now_ms - pend_e.seen > SETTLE_MS) flush();
-    if (npast && past[npast - 1].fresh && now_ms - past[npast - 1].t > RUN_MS) past[npast - 1].fresh = 0;
+    if (cur && ent[cur - 1].fresh && now_ms - ent[cur - 1].t > RUN_MS) ent[cur - 1].fresh = 0;
 }
 
 static void xchg(void *p, void *q, size_t n)
@@ -192,7 +244,8 @@ static void exchange(int kind, int a, int b, udata_t *d)
 {
     switch (kind) {
     case U_TRACK: xchg(&S.pat[a].t[b], &d->trk.t, sizeof d->trk.t);
-                  xchg(S.pat[a].lk, d->trk.lk, sizeof d->trk.lk); break;
+                  xchg(S.pat[a].lk, d->trk.lk, sizeof d->trk.lk);
+                  xchg(S.pat[a].lkhi, d->trk.lkhi, sizeof d->trk.lkhi); break;
     case U_SOUND: xchg(&S.kit[a >> 2][a & 3][b], &d->snd.v, sizeof d->snd.v);
                   xchg(&S.shape[a >> 2][a & 3][b], &d->snd.p, sizeof d->snd.p); break;
     case U_SONG: xchg(&S.list, &d->song, sizeof d->song); break;
@@ -203,30 +256,27 @@ static void exchange(int kind, int a, int b, udata_t *d)
         xchg(S.shape[a], d->rnd.shape, sizeof d->rnd.shape);
         xchg(&S.kown[a], &d->rnd.kown, 1);
         xchg(&S.mx[a], &d->rnd.mx, sizeof d->rnd.mx);
+        xchg(S.lfo[a], d->rnd.lfo, sizeof d->rnd.lfo);
         kit_send_slot(a);
         mix_send();
     }
 }
 
-static int swap(uent_t *from, int *nfrom, uent_t *to, int *nto, char *lab, int cap)
+/* the live state and a kept one change places: undo takes the last behind, redo the first ahead */
+static int swap(int redo, char *lab, int cap)
 {
     uent_t *e;
     flush();
-    if (!*nfrom) return 0;
-    e = &from[--*nfrom];
-    if (npast) past[npast - 1].fresh = 0;          /* after a jump, new edits start a new step */
-    exchange(e->kind, e->a, e->b, &e->d);          /* the live state and the kept one change places */
+    if (redo ? cur == nent : !cur) return 0;
+    if (cur) ent[cur - 1].fresh = 0;               /* after a jump, new edits start a new step */
+    e = &ent[redo ? cur : cur - 1];
+    exchange(e->kind, e->a, e->b, DATA(e));
     e->fresh = 0;
-    if (*nto == UN) {
-        int i;
-        for (i = 1; i < UN; i++) to[i - 1] = to[i];
-        (*nto)--;
-    }
-    to[(*nto)++] = *e;
+    cur += redo ? 1 : -1;
     label(e, lab, cap);
     return 1;
 }
 
-int undo_undo(char *lab, int cap) { return swap(past, &npast, future, &nfuture, lab, cap); }
-int undo_redo(char *lab, int cap) { return swap(future, &nfuture, past, &npast, lab, cap); }
-void undo_reset(void) { npast = nfuture = has_pend = 0; }
+int undo_undo(char *lab, int cap) { return swap(0, lab, cap); }
+int undo_redo(char *lab, int cap) { return swap(1, lab, cap); }
+void undo_reset(void) { nent = cur = has_pend = 0; }

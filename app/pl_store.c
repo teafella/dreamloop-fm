@@ -151,7 +151,7 @@ static int pattern_used(const pattern_t *p)
     int i, s;
     for (i = 0; i < NLANE; i++) {
         if (p->t[i].len != STEPS || p->t[i].div != 1) return 1;
-        for (s = 0; s < STEPS; s++) if (p->t[i].s[s].on) return 1;
+        for (s = 0; s < MAXSTEPS; s++) if (trk_step(&p->t[i], s)->on) return 1;
     }
     for (s = 0; s < STEPS; s++) if (p->fx[s].mask) return 1;
     return 0;
@@ -192,19 +192,102 @@ static int same_kit(int a, int b)
     return !pl_memcmp(S.kit[a], S.kit[b], sizeof S.kit[a]) && !pl_memcmp(S.shape[a], S.shape[b], sizeof S.shape[a]);
 }
 
-static void put_track(wbuf_t *w, const track_t *t)
+static void put_page(wbuf_t *w, const step_t *p)
 {
     int s, k;
     uint16_t m = 0;
-    w8(w, t->len); w8(w, t->div);
-    for (s = 0; s < STEPS; s++) if (t->s[s].on) m |= (uint16_t)(1u << s);
+    for (s = 0; s < STEPS; s++) if (p[s].on) m |= (uint16_t)(1u << s);
     w16(w, m);
     for (s = 0; s < STEPS; s++)
-        if (t->s[s].on) {
+        if (p[s].on) {
             uint8_t o[6];
-            step_pack(&t->s[s], o);
+            step_pack(&p[s], o);
             for (k = 0; k < 6; k++) w8(w, o[k]);
         }
+}
+
+/* the first page: tracks past it keep their length and other pages in 'N', at the end */
+static void put_track(wbuf_t *w, const track_t *t)
+{
+    w8(w, pl_mini(t->len, STEPS)); w8(w, t->div);
+    put_page(w, t->s0);
+}
+
+static int page_noted(const track_t *t, int k)
+{
+    int s;
+    for (s = 0; s < STEPS; s++) if (trk_step(t, k * STEPS + s)->on) return 1;
+    return 0;
+}
+
+/* a lock of a step on the first page (the old section), or past it */
+static int lk_saved(int n, int i, int past)
+{
+    const int at = lk_at(n, i);
+    return at && ((at - 1) % MAXSTEPS >= STEPS) == past;
+}
+
+static int is_long(int n)
+{
+    int l, k, i;
+    for (l = 0; l < NLANE; l++) {
+        const track_t *t = &S.pat[n].t[l];
+        if (t->len > STEPS) return 1;
+        for (k = 1; k < NSTEPPG; k++) if (page_noted(t, k)) return 1;
+    }
+    for (i = 0; i < NLOCK; i++) if (lk_saved(n, i, 1)) return 1;
+    return 0;
+}
+
+/* 'N': the used patterns with more than a page (a bit each), then for each: a lane's length, which pages past
+ * the first have notes, those pages; and the locks of those steps. A page shared with one written before is its
+ * number instead (which ones: a second byte, flagged by bit 0 of the first). A masked page there: 0x80 + the
+ * number, or 0xFF and the page itself, then the steps of it that are on */
+static void put_long(wbuf_t *w, uint16_t used)
+{
+    int n, l, k, i, c, lit = 0;
+    uint8_t seen[PL_PAGES] = {0};                  /* a pool page written: its number + 1 */
+    uint16_t m = 0;
+    for (n = 0; n < SLOTS; n++) if (((used >> n) & 1u) && is_long(n)) m |= (uint16_t)(1u << n);
+    if (!m) return;
+    w8(w, 'N');
+    w16(w, m);
+    for (n = 0; n < SLOTS; n++) {
+        if (!((m >> n) & 1u)) continue;
+        for (l = 0; l < NLANE; l++) {
+            const track_t *t = &S.pat[n].t[l];
+            int pages = 0, shared = 0;
+            uint8_t will[PL_PAGES];                /* written by the time this page is */
+            for (k = 0; k < PL_PAGES; k++) will[k] = seen[k] != 0;
+            for (k = 1; k < NSTEPPG; k++) {
+                unsigned mask;
+                int b;
+                if (!page_noted(t, k)) continue;
+                pages |= 1 << k;
+                b = page_base(t->pg[k - 1], &mask);
+                if (will[b - 1] || mask != 0xFFFFu) shared |= 1 << k;
+                will[b - 1] = 1;
+            }
+            w8(w, t->len); w8(w, shared ? pages | 1 : pages);
+            if (shared) w8(w, shared);
+            for (k = 1; k < NSTEPPG; k++) {
+                unsigned mask;
+                int b;
+                if (!((pages >> k) & 1)) continue;
+                b = page_base(t->pg[k - 1], &mask);
+                if (mask != 0xFFFFu) {             /* masked: the pool page (its number, or here), the steps on */
+                    if (seen[b - 1]) w8(w, 0x80 | (seen[b - 1] - 1));
+                    else { w8(w, 0xFF); put_page(w, page_data(b)); seen[b - 1] = (uint8_t)++lit; }
+                    w16(w, (uint16_t)mask);
+                } else if ((shared >> k) & 1) w8(w, seen[b - 1] - 1);
+                else { put_page(w, page_data(b)); seen[b - 1] = (uint8_t)++lit; }
+            }
+        }
+        for (i = 0, c = 0; i < NLOCK; i++) c += lk_saved(n, i, 1);
+        w8(w, c);
+        for (i = 0; i < NLOCK; i++)
+            if (lk_saved(n, i, 1)) { w16(w, lk_at(n, i)); w8(w, S.pat[n].lk[i].tgt); w8(w, (uint8_t)S.pat[n].lk[i].val); }
+    }
 }
 
 static void put_steps_fx(wbuf_t *w, const pattern_t *p)
@@ -219,6 +302,18 @@ static void put_steps_fx(wbuf_t *w, const pattern_t *p)
         w16(w, p->fx[s].mask);
         for (k = 0; k < NFX; k++) if ((p->fx[s].mask >> k) & 1u) w8(w, p->fx[s].amt[k]);
     }
+}
+
+/* a pattern's LFOs as 'M' compares them: one with no target counts as untouched */
+static int lfo_used_same(int a, int b)
+{
+    int i;
+    for (i = 0; i < NLFOS; i++) {
+        const lfo_t *p = &S.lfo[a][i], *q = &S.lfo[b][i];
+        if (p->tgt == LT_OFF && q->tgt == LT_OFF) continue;
+        if (p->shape != q->shape || p->rate != q->rate || p->tgt != q->tgt || p->dep != q->dep) return 0;
+    }
+    return 1;
 }
 
 /* the song's older sections hold one mix: the first pattern's. 'Z', at the end, the patterns whose own differs */
@@ -264,7 +359,8 @@ int store_song_encode(uint8_t *buf, int cap)
     /* the kits worth keeping: of the patterns in use and the one on screen, each distinct one once */
     for (n = 0; n < SLOTS; n++) {
         kit_of[n] = -1;
-        if (!S.kown[n] || !(((used >> n) & 1u) || n == Q.cur_slot || pl_memcmp(&S.mx[n], &S.mx[0], sizeof S.mx[0])))
+        if (!S.kown[n] || !(((used >> n) & 1u) || n == Q.cur_slot || pl_memcmp(&S.mx[n], &S.mx[0], sizeof S.mx[0]) ||
+                              !lfo_used_same(n, 0)))
             continue;                              /* (an empty pattern with a mix of its own keeps its kit too) */
         for (k = 0; k < nk; k++) if (same_kit(kits[k], n)) break;
         if (k == nk) kits[nk++] = n;
@@ -308,7 +404,7 @@ int store_song_encode(uint8_t *buf, int cap)
     }
     w8(&w, 'L');                                   /* 1.5: the LFOs (older versions stop before them) */
     for (i = 0; i < LFO_DRUM; i++) {
-        w8(&w, S.lfo[i].shape); w8(&w, S.lfo[i].rate); w8(&w, S.lfo[i].tgt); w8(&w, (uint8_t)S.lfo[i].dep);
+        w8(&w, S.lfo[0][i].shape); w8(&w, S.lfo[0][i].rate); w8(&w, S.lfo[0][i].tgt); w8(&w, (uint8_t)S.lfo[0][i].dep);
     }
     w8(&w, 'Q');                                   /* P1..P4: their levels, and the lanes of P2..P4 */
     for (i = 0; i < 4; i++) {
@@ -318,11 +414,11 @@ int store_song_encode(uint8_t *buf, int cap)
     for (n = 0; n < SLOTS; n++)
         if ((used >> n) & 1u) for (i = NTRK; i < NLANE; i++) put_track(&w, &S.pat[n].t[i]);
     for (i = LFO_DRUM; i < NLFO; i++)              /* the drums' own LFOs, if any was touched */
-        if (S.lfo[i].shape != LS_SINE || S.lfo[i].rate != 4 || S.lfo[i].tgt != LT_OFF || S.lfo[i].dep != 50) break;
+        if (S.lfo[0][i].shape != LS_SINE || S.lfo[0][i].rate != 4 || S.lfo[0][i].tgt != LT_OFF || S.lfo[0][i].dep != 50) break;
     if (i < NLFO) {
         w8(&w, 'D');
         for (i = LFO_DRUM; i < NLFO; i++) {
-            w8(&w, S.lfo[i].shape); w8(&w, S.lfo[i].rate); w8(&w, S.lfo[i].tgt); w8(&w, (uint8_t)S.lfo[i].dep);
+            w8(&w, S.lfo[0][i].shape); w8(&w, S.lfo[0][i].rate); w8(&w, S.lfo[0][i].tgt); w8(&w, (uint8_t)S.lfo[0][i].dep);
         }
     }
     for (i = 0; i < NTRK + 4; i++) if (mix_at(i)->floor != mix_at(i)->drive) break;
@@ -336,31 +432,26 @@ int store_song_encode(uint8_t *buf, int cap)
         for (i = 0; i < NTRK + 4; i++) w8(&w, mix_at(i)->dly);
     }
     for (i = NLFO; i < 2 * NLFO; i++)              /* LFO 2, if any was touched */
-        if (S.lfo[i].shape != LS_SINE || S.lfo[i].rate != 4 || S.lfo[i].tgt != LT_OFF || S.lfo[i].dep != 50) break;
+        if (S.lfo[0][i].shape != LS_SINE || S.lfo[0][i].rate != 4 || S.lfo[0][i].tgt != LT_OFF || S.lfo[0][i].dep != 50) break;
     if (i < 2 * NLFO) {
         w8(&w, 'G');
         for (i = NLFO; i < 2 * NLFO; i++) {
-            w8(&w, S.lfo[i].shape); w8(&w, S.lfo[i].rate); w8(&w, S.lfo[i].tgt); w8(&w, (uint8_t)S.lfo[i].dep);
-        }
-    }
-    for (i = 2 * NLFO; i < NLFOS; i++)             /* LFO 3 and 4, if any was touched */
-        if (S.lfo[i].shape != LS_SINE || S.lfo[i].rate != 4 || S.lfo[i].tgt != LT_OFF || S.lfo[i].dep != 50) break;
-    if (i < NLFOS) {
-        w8(&w, 'H');
-        for (i = 2 * NLFO; i < NLFOS; i++) {
-            w8(&w, S.lfo[i].shape); w8(&w, S.lfo[i].rate); w8(&w, S.lfo[i].tgt); w8(&w, (uint8_t)S.lfo[i].dep);
+            w8(&w, S.lfo[0][i].shape); w8(&w, S.lfo[0][i].rate); w8(&w, S.lfo[0][i].tgt); w8(&w, (uint8_t)S.lfo[0][i].dep);
         }
     }
     for (n = 0, i = 0; n < SLOTS && !i; n++)       /* the parameter locks, if any: per pattern a count, then them */
-        for (s = 0; s < NLOCK; s++) i |= ((used >> n) & 1u) && S.pat[n].lk[s].at;
+        for (s = 0; s < NLOCK; s++) i |= ((used >> n) & 1u) && lk_saved(n, s, 0);
     if (i) {
         w8(&w, 'P');
         for (n = 0; n < SLOTS; n++) {
             if (!((used >> n) & 1u)) continue;
-            for (s = 0, i = 0; s < NLOCK; s++) i += S.pat[n].lk[s].at != 0;
+            for (s = 0, i = 0; s < NLOCK; s++) i += lk_saved(n, s, 0);
             w8(&w, i);
             for (s = 0; s < NLOCK; s++)
-                if (S.pat[n].lk[s].at) { w8(&w, S.pat[n].lk[s].at); w8(&w, S.pat[n].lk[s].tgt); w8(&w, (uint8_t)S.pat[n].lk[s].val); }
+                if (lk_saved(n, s, 0)) {           /* (the lane's first page: lane * 16 + step + 1) */
+                    const int at = lk_at(n, s) - 1;
+                    w8(&w, at / MAXSTEPS * STEPS + at % MAXSTEPS + 1); w8(&w, S.pat[n].lk[s].tgt); w8(&w, (uint8_t)S.pat[n].lk[s].val);
+                }
         }
     }
     for (n = 0; n < 3; n++) {                      /* the filter and envelope bytes 'X', filter 2's 'Y', envelope 2's 'W': */
@@ -403,6 +494,33 @@ int store_song_encode(uint8_t *buf, int cap)
     }
     w8(&w, 'E');                                   /* ECHO's amounts are the bipolar ones */
     if (S.space.damt != SPACE_DEF.damt) { w8(&w, 'D'); w8(&w, S.space.damt); }   /* after 'E': older versions stop there */
+    put_long(&w, used);                            /* (older versions stop before it) */
+    if (S.space.vsend != SPACE_DEF.vsend) { w8(&w, 'W'); w8(&w, S.space.vsend); }   /* last: the reverb's master send */
+    {
+        static const comp_t none;
+        if (pl_memcmp(&S.comp, &none, sizeof none)) {   /* the COMPRESSOR page, if touched */
+            const comp_t *c = &S.comp;
+            w8(&w, 'C');
+            w8(&w, (uint8_t)c->atk); w8(&w, (uint8_t)c->rel); w8(&w, (uint8_t)c->gain);
+        }
+    }
+    /* 'M': the patterns whose LFOs are not pattern 1's, each with only those that have a target; 0 ends it */
+    for (n = 1; n < SLOTS && (!S.kown[n] || lfo_used_same(n, 0)); n++) { }
+    if (n < SLOTS) {
+        w8(&w, 'M');
+        for (; n < SLOTS; n++) {
+            int cnt = 0;
+            if (!S.kown[n] || lfo_used_same(n, 0)) continue;
+            for (i = 0; i < NLFOS; i++) cnt += S.lfo[n][i].tgt != LT_OFF;
+            w8(&w, (uint8_t)n); w8(&w, (uint8_t)cnt);
+            for (i = 0; i < NLFOS; i++) {
+                const lfo_t *l = &S.lfo[n][i];
+                if (l->tgt == LT_OFF) continue;
+                w8(&w, (uint8_t)i); w8(&w, l->shape); w8(&w, l->rate); w8(&w, l->tgt); w8(&w, (uint8_t)l->dep);
+            }
+        }
+        w8(&w, 0);
+    }
     return w.bad ? -1 : w.n;
 }
 
@@ -423,30 +541,89 @@ static void read_sound(rbuf_t *r, sound_t *v)
     snd_convert(v);                            /* (a synth saved before the common envelope) */
 }
 
-static void get_lfo(rbuf_t *r, int i)
+static void get_lfo_in(rbuf_t *r, lfo_t *l, int i)
 {
-    S.lfo[i].shape = (uint8_t)pl_clampi(r8(r), 0, NLSHAPE - 1);
-    S.lfo[i].rate = (uint8_t)pl_clampi(r8(r), 0, NLRATE - 1);
-    S.lfo[i].tgt = (uint8_t)pl_clampi(r8(r), 0, NLTGT - 1);
-    S.lfo[i].dep = (int8_t)pl_clampi((int8_t)r8(r), -100, 100);
-    if (S.lfo[i].tgt == LT_FX + FX_PITCH) S.lfo[i].tgt = LT_PITCH;   /* (one PITCH now) */
-    if (!lfo_tgt_ok(i, S.lfo[i].tgt)) S.lfo[i].tgt = LT_OFF;   /* (a mix effect on a track's own: not any more) */
+    l->shape = (uint8_t)pl_clampi(r8(r), 0, NLSHAPE - 1);
+    l->rate = (uint8_t)pl_clampi(r8(r), 0, NLRATE - 1);
+    l->tgt = (uint8_t)pl_clampi(r8(r), 0, NLTGT - 1);
+    l->dep = (int8_t)pl_clampi((int8_t)r8(r), -100, 100);
+    if (l->tgt == LT_FX + FX_PITCH) l->tgt = LT_PITCH;   /* (one PITCH now) */
+    if (!lfo_tgt_ok(i, l->tgt)) l->tgt = LT_OFF;   /* (a mix effect on a track's own: not any more) */
 }
+static void get_lfo(rbuf_t *r, int i) { get_lfo_in(r, &S.lfo[0][i], i); }
 
-static void get_track(rbuf_t *r, track_t *t, int v2)
+
+static void get_page(rbuf_t *r, step_t *p, int v2)
 {
     int s, k;
-    uint16_t m;
-    t->len = (uint8_t)pl_clampi(r8(r), 1, STEPS);
-    t->div = (uint8_t)r8(r);
-    if (t->div != 1 && t->div != 2 && t->div != 4 && t->div != DIV_32) t->div = 1;
-    m = (uint16_t)r16(r);
+    const uint16_t m = (uint16_t)r16(r);
     for (s = 0; s < STEPS; s++)
         if ((m >> s) & 1u) {
             uint8_t o[6] = {0};
             for (k = 0; k < (v2 ? 6 : 5); k++) o[k] = (uint8_t)r8(r);
-            step_unpack(o, &t->s[s], v2);
+            step_unpack(o, &p[s], v2);
         }
+}
+
+static void get_track(rbuf_t *r, track_t *t, int v2)
+{
+    t->len = (uint8_t)pl_clampi(r8(r), 1, STEPS);
+    t->div = (uint8_t)r8(r);
+    if (t->div != 1 && t->div != 2 && t->div != 4 && t->div != DIV_32) t->div = 1;
+    get_page(r, t->s0, v2);
+}
+
+static void get_long(rbuf_t *r)
+{
+    int n, l, k, s, c, lit = 0;
+    uint8_t ids[PL_PAGES];                         /* the pool page each written one went to */
+    const uint16_t m = (uint16_t)r16(r);
+    for (n = 0; n < SLOTS && !r->bad; n++) {
+        if (!((m >> n) & 1u)) continue;
+        for (l = 0; l < NLANE && !r->bad; l++) {
+            track_t *t = &S.pat[n].t[l];
+            const int len = pl_clampi(r8(r), 1, MAXSTEPS), pages = r8(r), shared = pages & 1 ? r8(r) : 0;
+            t->len = (uint8_t)len;
+            for (k = 1; k < NSTEPPG; k++) {
+                if (!((pages >> k) & 1)) continue;
+                if ((shared >> k) & 1) {
+                    const int o = r8(r);
+                    int b = 0, ref;
+                    if (o == 0xFF) {               /* the pool page comes with it */
+                        step_t p[STEPS];
+                        pl_memset(p, 0, sizeof p);
+                        get_page(r, p, 1);
+                        b = page_load(p);
+                        if (lit < PL_PAGES) ids[lit++] = (uint8_t)b;
+                    } else if ((o & 0x7F) < lit) b = ids[o & 0x7F];
+                    else r->bad = 1;
+                    if (!(o & 0x80)) { t->pg[k - 1] = (uint8_t)b; continue; }
+                    {
+                        const unsigned mask = (unsigned)r16(r);
+                        if (!b) continue;
+                        while (!(ref = page_ref(b, mask)) && undo_evict()) {}
+                        if (ref) t->pg[k - 1] = (uint8_t)ref;
+                        else {                     /* (no masked page free: a whole one) */
+                            step_t p[STEPS];
+                            for (s = 0; s < STEPS; s++) { p[s] = page_data(b)[s]; if (!((mask >> s) & 1u)) p[s].on = 0; }
+                            pl_memcpy(trk_page_w(t, k), p, sizeof p);
+                        }
+                    }
+                    continue;
+                }
+                get_page(r, trk_page_w(t, k), 1);
+                if (l >= TRK_PERC) for (s = 0; s < STEPS; s++) if (trk_step(t, k * STEPS + s)->on) trk_page_w(t, k)[s].snd = (int8_t)(l - TRK_PERC);
+                if (lit < PL_PAGES) ids[lit++] = t->pg[k - 1];
+            }
+        }
+        for (c = r8(r), k = 0; c > 0 && !r->bad; c--) {
+            const int at = r16(r), tgt = r8(r), val = r8(r);
+            while (k < NLOCK && lk_at(n, k)) k++;
+            if (k == NLOCK || at < 1 || at > NLANE * MAXSTEPS) continue;
+            lk_put(n, k, at);
+            S.pat[n].lk[k].tgt = (uint8_t)tgt; S.pat[n].lk[k].val = (int8_t)val;
+        }
+    }
 }
 
 static void get_mix(rbuf_t *r, tmix_t *t)
@@ -507,6 +684,7 @@ int store_song_decode(const uint8_t *buf, int len)
     if (len < 8 || buf[0] != 'P' || buf[1] != 'L' || buf[2] != 'S' || (buf[3] != '1' && buf[3] != '2')) return -1;
     v2 = buf[3] == '2';
     r.at = 4;
+    undo_reset();                          /* (every load forgets it; its pages must not crowd this song's) */
     song_new();
     S.bpm = (uint8_t)pl_clampi(r8(&r), 40, 240);
     S.song_on = (uint8_t)(r8(&r) != 0);
@@ -592,10 +770,10 @@ int store_song_decode(const uint8_t *buf, int len)
             if ((used >> n) & 1u)
                 for (i = NTRK; i < NLANE; i++) {
                     get_track(&r, &S.pat[n].t[i], v2);
-                    for (s = 0; s < STEPS; s++) if (S.pat[n].t[i].s[s].on) S.pat[n].t[i].s[s].snd = (int8_t)(i - TRK_PERC);
+                    for (s = 0; s < STEPS; s++) if (S.pat[n].t[i].s0[s].on) S.pat[n].t[i].s0[s].snd = (int8_t)(i - TRK_PERC);
                 }
         for (n = 0; n < SLOTS; n++)
-            for (s = 0; s < STEPS; s++) S.pat[n].t[TRK_PERC].s[s].snd = 0;
+            for (s = 0; s < STEPS; s++) S.pat[n].t[TRK_PERC].s0[s].snd = 0;
         if (!r.bad && r.at + 1 + 4 * 4 <= len && buf[r.at] == 'D') {   /* the drums' own LFOs */
             r.at++;
             for (i = LFO_DRUM; i < NLFO; i++) get_lfo(&r, i);
@@ -612,10 +790,8 @@ int store_song_decode(const uint8_t *buf, int len)
             r.at++;
             for (i = NLFO; i < 2 * NLFO; i++) get_lfo(&r, i);
         }
-        if (!r.bad && r.at + 1 + 2 * NLFO * 4 <= len && buf[r.at] == 'H') {   /* LFO 3 and 4 (else: off) */
-            r.at++;
-            for (i = 2 * NLFO; i < NLFOS; i++) get_lfo(&r, i);
-        }
+        if (!r.bad && r.at + 1 + 2 * NLFO * 4 <= len && buf[r.at] == 'H')   /* LFO 3 and 4: gone, skipped */
+            r.at += 1 + 2 * NLFO * 4;
         if (!r.bad && r.at + 1 <= len && buf[r.at] == 'P') {   /* the parameter locks */
             r.at++;
             for (n = 0; n < SLOTS && !r.bad; n++) {
@@ -624,7 +800,8 @@ int store_song_decode(const uint8_t *buf, int len)
                 for (c = r8(&r), s = 0; s < c && !r.bad; s++) {
                     const int at = r8(&r), tgt = r8(&r), val = r8(&r);
                     if (s >= NLOCK || at < 1 || at > NLANE * STEPS) continue;
-                    S.pat[n].lk[s].at = (uint8_t)at; S.pat[n].lk[s].tgt = (uint8_t)tgt; S.pat[n].lk[s].val = (int8_t)val;
+                    lk_put(n, s, (at - 1) / STEPS * MAXSTEPS + (at - 1) % STEPS + 1);
+                    S.pat[n].lk[s].tgt = (uint8_t)tgt; S.pat[n].lk[s].val = (int8_t)val;
                 }
             }
         }
@@ -674,6 +851,8 @@ int store_song_decode(const uint8_t *buf, int len)
             S.list.row[n].pat = (uint8_t)pl_clampi(r8(&r), 0, SLOTS - 1);
             S.list.row[n].rep = (uint8_t)pl_clampi(r8(&r), 1, SONG_REP_MAX);
             S.list.row[n].mute = (uint8_t)r8(&r);
+            if (S.list.row[n].mute & (1 << TRK_PERC))   /* (D muted in an older song: its four drums) */
+                S.list.row[n].mute = (uint8_t)((S.list.row[n].mute & ~(1 << TRK_PERC)) | 0xF0);
         }
         S.list.n = (uint8_t)m;
     }
@@ -682,8 +861,36 @@ int store_song_decode(const uint8_t *buf, int len)
         S.space.dfb = (uint8_t)pl_clampi(r8(&r), 0, DFB_MAX); S.space.dtone = (uint8_t)pl_clampi(r8(&r), 0, 100);
         S.space.vdec = (uint8_t)pl_clampi(r8(&r), 0, 100); S.space.vtone = (uint8_t)pl_clampi(r8(&r), 0, 100);
     }
+    for (n = 1; n < SLOTS; n++) pl_memcpy(S.lfo[n], S.lfo[0], sizeof S.lfo[n]);   /* (then 'M': its own) */
     if (!(r.at < len && buf[r.at] == 'E')) echo_upgrade();
-    else if (r.at + 3 <= len && buf[r.at + 1] == 'D') S.space.damt = (uint8_t)pl_clampi(buf[r.at + 2], 0, 100);
+    else {
+        r.at++;
+        if (r.at + 2 <= len && buf[r.at] == 'D') { S.space.damt = (uint8_t)pl_clampi(buf[r.at + 1], 0, 100); r.at += 2; }
+        if (!r.bad && r.at + 3 <= len && buf[r.at] == 'N') { r.at++; pages_loading(1); get_long(&r); pages_loading(0); }
+        if (!r.bad && r.at + 2 <= len && buf[r.at] == 'W') { S.space.vsend = (uint8_t)pl_clampi(buf[r.at + 1], 0, 100); r.at += 2; }
+        if (!r.bad && r.at + 4 <= len && buf[r.at] == 'C') {
+            comp_t *c = &S.comp;
+            r.at++;
+            c->atk = (int8_t)pl_clampi((int8_t)r8(&r), 1 - COMP_ATK_DEF, 100 - COMP_ATK_DEF);
+            c->rel = (int8_t)pl_clampi((int8_t)r8(&r), 1 - COMP_REL_DEF, 100 - COMP_REL_DEF);
+            c->gain = (int8_t)pl_clampi((int8_t)r8(&r), -35, 35);
+        }
+        if (!r.bad && r.at + 2 <= len && buf[r.at] == 'M') {
+            r.at++;
+            while (!r.bad && (n = r8(&r)) > 0 && n < SLOTS) {
+                int cnt = r8(&r), j;
+                for (j = 0; j < NLFOS; j++) {       /* none, then those listed */
+                    lfo_t *l = &S.lfo[n][j];
+                    l->shape = LS_SINE; l->rate = 4; l->tgt = LT_OFF; l->dep = 50;
+                }
+                while (cnt-- > 0 && !r.bad) {
+                    j = r8(&r);
+                    if (j >= NLFOS) r.bad = 1;
+                    else get_lfo_in(&r, &S.lfo[n][j], j);
+                }
+            }
+        }
+    }
     return r.bad ? -1 : 0;
 }
 

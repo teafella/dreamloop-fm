@@ -225,10 +225,11 @@ static void scene8(int fx, float b)
 
 static void compose(void)
 {
-    const step_t *s = S.pat[Q.cur_slot].t[cur_lane()].s;
-    int i, head = Q.playing ? CH[cur_lane()].shown : -1, scene = 0;
+    step_t buf[STEPS];
+    const step_t *s = page_read(&S.pat[Q.cur_slot].t[cur_lane()], ui_page(cur_lane()), buf);
+    int i, head = Q.playing ? CH[cur_lane()].shown - ui_base(cur_lane()) : -1, scene = 0;
     pl_memset(lp_want, 0, sizeof lp_want);
-    int len = S.pat[Q.cur_slot].t[cur_lane()].len ? S.pat[Q.cur_slot].t[cur_lane()].len : 16;
+    const int len = trk_len(&S.pat[Q.cur_slot].t[cur_lane()]) - ui_base(cur_lane());   /* of the page shown */
     for (i = 0; i < 16; i++) {                       /* the steps; past the track's end dimmer; a track pad held: its length */
         uint32_t c = s[i].on ? TRACK_RGB[Q.cur] : (i % 4 == 0 ? rgb(9, 9, 9) : 0u);
         if (i >= len) c = s[i].on ? dim(TRACK_RGB[Q.cur], 1, 6) : 0u;

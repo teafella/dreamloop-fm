@@ -1264,10 +1264,12 @@ static volatile uint32_t fx_anchor;
 static volatile int cap_on, sync_on;
 static volatile float sync_level = -0.95f;         /* the pulse goes down (the Pocket Operators count that edge) */
 static volatile float mx_vol = 1.0f, mx_comp, mx_drive, mx_verb, mx_master = 1.0f;
+static volatile float rv_lv = 1.0f;              /* how much of the tracks' sends reaches the reverb */
+static float rv_lv_sm = 1.0f;                    /* ... as applied, gliding there */
 static volatile uint8_t master_split;   /* 1: the platform applies the MASTER pot itself (the USB feed stays at full level) */
 
 /* meters */
-static volatile float mt_out, mt_gr, mt_heat, mt_verb, mt_load, mt_busy, mt_span;
+static volatile float mt_cin, mt_out, mt_gr, mt_heat, mt_verb, mt_load, mt_busy, mt_span;
 static volatile int mt_over;
 
 static float duck = 1.0f;
@@ -1349,7 +1351,7 @@ static volatile int sp_hit;
 
 /* ---- capture of the finished mix for tape stop and reverse: stereo, 16 bit */
 #ifndef PL_CAPN
-#define PL_CAPN 19712                              /* 0.45 s at 44.1 kHz (77 KB; the comb lines, the engines' state and the seven
+#define PL_CAPN 19328                              /* 0.44 s at 44.1 kHz (77 KB; the comb lines, the engines' state and the seven
                                                     * voices took the rest): a longer tape brake or reverse stops there */
 #endif
 #define CAPS 8000.0f
@@ -1423,7 +1425,81 @@ static inline float allpass(float *buf, int *pos, int len, float x, float g)
 }
 
 /* compressor */
-static float c_env, c_gain = 1.0f, c_target = 1.0f;
+static float c_env, c_gain = 1.0f, c_target = 1.0f;       /* c_env: mean square; c_gain, c_target: the reduction */
+static float c_grdb;                                        /* ... and it in dB, as it is smoothed */
+static volatile float mx_catk = 1.0f, mx_crel = 8.0f, mx_cgain;
+#define COMP_CEIL 3.0f   /* 0 dB as it leaves: the bus level the output's soft clip takes to full scale */
+/* the limiter sees true peaks: what the wave reaches between samples too, 4x by interpolation. It looks TL_LA samples
+ * ahead, so its gain is down before a peak arrives (the output is TL_LA + 3 samples late: 0.8 ms). One gain for both
+ * sides */
+#define TL_LA 32
+#define TL_AIM (0.891f * COMP_CEIL)                     /* -1 dB: what the 4x look still misses between */
+#define TL_N 64                                             /* the delay: a power of 2 above TL_LA + 3 */
+static float tl_l[TL_N] PL_POOL, tl_r[TL_N] PL_POOL, tl_need[TL_LA + 1] PL_POOL;
+static float tl_box[TL_LA], tl_hold = 1.0f, tl_env = 1.0f, tl_sum = TL_LA;
+static uint8_t tl_w, tl_ni, tl_age, tl_bi, tl_ready;
+static void tl_reset(void)
+{
+    int i;
+    for (i = 0; i <= TL_LA; i++) tl_need[i] = 1.0f;
+    for (i = 0; i < TL_LA; i++) tl_box[i] = 1.0f;
+    pl_memset(tl_l, 0, sizeof tl_l); pl_memset(tl_r, 0, sizeof tl_r);
+    tl_hold = tl_env = 1.0f; tl_sum = (float)TL_LA; tl_w = tl_ni = tl_age = tl_bi = 0; tl_ready = 1;
+}
+/* the highest |wave| from the sample 4 back to the one 3 back, from the 8 around them */
+static float tl_peak(const float *b, int w)
+{
+    static const float H[3][8] = {
+        {-0.012372f, 0.050026f, -0.147928f, 0.893631f, 0.280050f, -0.086318f, 0.026931f, -0.004021f},
+        {-0.010634f, 0.052582f, -0.159080f, 0.617131f, 0.617131f, -0.159080f, 0.052582f, -0.010634f},
+        {-0.004021f, 0.026931f, -0.086318f, 0.280050f, 0.893631f, -0.147928f, 0.050026f, -0.012372f}};
+    float x[8], top;
+    int i, p;
+    for (i = 0; i < 8; i++) x[i] = b[(w - 7 + i) & (TL_N - 1)];
+    top = pl_maxf(pl_absf(x[3]), pl_absf(x[4]));
+    if (top < 0.5f * COMP_CEIL) return top;                 /* (nowhere near: no need to look between) */
+    for (p = 0; p < 3; p++) {
+        float y = 0.0f;
+        for (i = 0; i < 8; i++) y += H[p][i] * x[i];
+        top = pl_maxf(top, pl_absf(y));
+    }
+    return top;
+}
+/* one sample in, the one TL_LA + 3 back out, limited; returns the limiter's gain */
+static inline float tl_step(float *l, float *r, float k_rel)
+{
+    const int w = tl_w;
+    float p, need, g;
+    int i;
+    tl_l[w] = *l; tl_r[w] = *r;
+    p = pl_maxf(tl_peak(tl_l, w), tl_peak(tl_r, w));
+    need = p > TL_AIM ? TL_AIM / p : 1.0f;
+    /* the lowest need of the last TL_LA + 1: looked for again only when it leaves them */
+    tl_need[tl_ni] = need;
+    if (++tl_ni > TL_LA) tl_ni = 0;
+    if (need <= tl_hold) { tl_hold = need; tl_age = 0; }
+    else if (++tl_age > TL_LA) {
+        int at = tl_ni;                                     /* (the oldest) */
+        tl_hold = 2.0f;
+        for (i = 0; i <= TL_LA; i++) {
+            if (tl_need[at] <= tl_hold) { tl_hold = tl_need[at]; tl_age = (uint8_t)(TL_LA - i); }
+            if (++at > TL_LA) at = 0;
+        }
+    }
+    tl_env += (1.0f - tl_env) * k_rel;                      /* lets go; down at once, then ... */
+    if (tl_hold < tl_env) tl_env = tl_hold;
+    tl_sum += tl_env - tl_box[tl_bi];                       /* ... eased over TL_LA */
+    tl_box[tl_bi] = tl_env;
+    if (++tl_bi >= TL_LA) {
+        tl_bi = 0;
+        for (tl_sum = 0.0f, i = 0; i < TL_LA; i++) tl_sum += tl_box[i];   /* (no drift) */
+    }
+    g = tl_sum * (1.0f / TL_LA);
+    *l = tl_l[(w - (TL_LA + 3)) & (TL_N - 1)] * g;
+    *r = tl_r[(w - (TL_LA + 3)) & (TL_N - 1)] * g;
+    tl_w = (uint8_t)((w + 1) & (TL_N - 1));
+    return g;
+}
 static float c_sd PL_POOL, c_ss PL_POOL, c_rat = 1.0f;           /* the compressor hears the drums: their share of the mix (2.2) */
 typedef struct { float x, g, l1, l2, p, q; } drv_t;   /* one side: the last input, its antiderivative, the lift, the bass */
 static drv_t dr_st[2] PL_POOL;
@@ -1463,7 +1539,8 @@ static void panic_reset(void)
     pl_memset(rv_line, 0, sizeof rv_line); pl_memset(rv_ap1, 0, sizeof rv_ap1); pl_memset(rv_ap2, 0, sizeof rv_ap2);
     pl_memset(rv_lp, 0, sizeof rv_lp); pl_memset(rv_hz, 0, sizeof rv_hz);
     rv_sm = rv_hp = rv_hpx = rv_acc = rv_l0 = rv_r0 = rv_l1 = rv_r1 = 0.0f;
-    c_env = 0.0f; c_gain = c_target = 1.0f;
+    c_env = c_grdb = 0.0f; c_gain = c_target = 1.0f;
+    tl_reset();
     /* one NaN left in any of these would be back in the next block, for good */
     rv_lpi = rv_h2 = rv_h2x = 0.0f; rv_mode = 0;
     c_hl = c_hxl = c_hr = c_hxr = 0.0f;
@@ -1733,7 +1810,8 @@ static void value_mod(patch_t *p, int c, float v)   /* one LFO or lock on a valu
     }
     if (c >= EM_VCUT) { env_mod(p, c, v); return; }
     if (c == EM_FENV && p->wave != PL_SYNTH) {      /* how far the envelope pushes the filter */
-        if (p->wave == PL_ENGINE && p->model == HORT_ACID) knob_mod(p, 4, v);
+        if (p->wave == PL_ENGINE && p->model == HORT_ACID)   /* ENVMD: both ways, as deep a move as when it was 0..127 */
+            p->k[4] = (int16_t)pl_clampi(p->k[4] + (int)pl_floorf(v * 63.5f + 0.5f), -127, 127);
         else p->voct = pl_clampf(p->voct + v * 5.0f, -6.0f, 6.0f);
         return;
     }
@@ -1812,11 +1890,11 @@ static void fire_event(const eng_event_t *e)
         for (i = 0; i < ENG_NMOD; i++)             /* the LFOs on the sound's values: this note */
             if (e->smk[i]) value_mod(&p, e->smk[i], (float)e->smv[i] / 100.0f);
         if (e->lk && lk_src) {                     /* the step's locks, on top: +-100 is the whole range */
-            const uint8_t *l = lk_src + e->bank * lk_stride;
+            const uint8_t *l = lk_src + e->bank * lk_stride, *hi = l + lk_n * 3;
             for (i = 0; i < lk_n; i++, l += 3) {
                 const int t = l[1], code = t >= lk_lo && t < lk_hi ? t - lk_lo + 1
                                          : t >= lk_lo2 && t <= lk_lo2 + EM_VEND - 1 - EM_VCUT ? EM_VCUT + t - lk_lo2 : 0;
-                if (l[0] == e->lk && code) value_mod(&p, code, (float)(int8_t)l[2] / 50.0f);
+                if ((l[0] | ((hi[i >> 2] >> ((i & 3) * 2)) & 3) << 8) == e->lk && code) value_mod(&p, code, (float)(int8_t)l[2] / 50.0f);
             }
         }
     }
@@ -2335,6 +2413,14 @@ static void render_block(float *outl, float *outr, int n)
     if (rv_live) {
         sends = (tk_send[0] & tk_send[1] & tk_send[2] & tk_send[3]) != 255;
         for (c = 0; c < ENG_NCH; c++) if (tk_vofs[c]) sends = 1;
+        {   /* the master send: all of them by one amount (the tail already in there rings on) */
+            const float to = rv_lv, step_w = (to - rv_lv_sm) / (float)n;
+            if (sends && (rv_lv_sm < 1.0f || to < 1.0f)) {
+                float g = rv_lv_sm;
+                for (i = 0; i < n; i++) { g += step_w; vk[i] *= g; }
+            }
+            rv_lv_sm = to;
+        }
         RVJ.in = sends ? vk : rv_bus;
         RVJ.wl = ml; RVJ.wr = mr;                  /* (the tracks' bus is summed: these two are free) */
         RVJ.vamt = vamt;
@@ -2562,55 +2648,11 @@ static void render_block(float *outl, float *outr, int n)
         pl_memset(dr_st, 0, sizeof dr_st);
     }
 
-    if (cmp > 0.001f && c_env < 1.0f - cmp * 0.7f && c_gain > 0.9999f && quiet(L, R, n)) {   /* nothing to do */
-        c_env *= 0.99f; c_gain = c_target = 1.0f;
-        c_hl = c_hxl = c_hr = c_hxr = 0.0f;
-        for (i = 0; i < n; i++) L[i] = R[i] = 0.0f;
-    } else if (cmp > 0.001f) {                     /* stereo-linked compressor */
-        float thr = 1.0f - cmp * 0.7f, ex = 1.0f - 1.0f / (1.5f + cmp * 6.5f), make;
-        float env = c_env, gain = c_gain, tgt = c_target;
-        const float ka = 0.0075f * 44100.0f * INV_SR, kr2 = 0.00016f * 44100.0f * INV_SR, kg = 0.02f * 44100.0f * INV_SR;
-        float rat = c_rat;
-        if (c_sd + c_ss > 1e-6f) {                 /* drums only: 1, exactly as before the synths */
-            float t = c_sd / (c_sd + c_ss);
-            rat += (t - rat) * (t < rat ? 0.6f : 0.15f);
-        }
-        c_rat = rat;
-        /* its make-up is the drum bus's: the synths' share of the mix does not push the output clip. (2.2) The make-up
-         * is what the curve takes from a full-scale peak, plus 1 dB: before, it gave up to 4 dB more than that and
-         * pushed the mix into the soft clip (the mush with COMP and DRIVE up) */
-        make = 1.0f + (pl_exp2f(-ex * pl_log2f(thr)) * 1.12f - 1.0f) * rat;
-        {
-        float hl = c_hl, hxl = c_hxl, hr = c_hr, hxr = c_hxr;
-        const float hc = 1.0f - 0.0128f * 44100.0f * INV_SR;   /* its ears cut below ~90 Hz: a sub no longer pumps the mix */
-        for (i = 0; i < n; i++) {
-            float al, ar, a, g;
-            hl = hc * (hl + L[i] - hxl); hxl = L[i];
-            hr = hc * (hr + R[i] - hxr); hxr = R[i];
-            al = pl_absf(hl) * rat; ar = pl_absf(hr) * rat;
-            a = al > ar ? al : ar;
-            env += (a - env) * (a > env ? ka : kr2);          /* 3 ms / 140 ms */
-            if ((i & 15) == 0)
-                tgt = env > thr ? pl_exp2f(ex * pl_log2f(thr / env)) : 1.0f;
-            gain += (tgt - gain) * kg;
-            g = gain * make;
-            L[i] *= g;
-            R[i] *= g;
-            if (1.0f - gain > pk_gr) pk_gr = 1.0f - gain;
-        }
-        c_hl = hl; c_hxl = hxl; c_hr = hr; c_hxr = hxr;
-        }
-        c_env = env; c_gain = gain; c_target = tgt;
-    } else {
-        c_gain = 1.0f;
-    }
-
-    /* the reverb (2.2: after drive and compressor, a return as on a desk): its tail is neither crushed by the drive
-     * nor pumped by the compressor, and a full SPACE no longer turns the whole mix to mush through them. Tape stop
-     * and reverse come after it, so they still take the tail along */
+    /* the reverb (2.2: after the drive, a return as on a desk): its tail is not crushed by the drive. Tape stop and
+     * reverse come after it, so they take the tail along; the compressor comes after all of them */
     if (rv_live) {                                 /* the reverb, here or back from the second core */
         if (rv_away == 1) rv_away = reverb_collect();
-        if (!sends) for (i = 0; i < n; i++) rv_bus[i] = L[i] + R[i];   /* (the next block's, or this one's) */
+        if (!sends) for (i = 0; i < n; i++) rv_bus[i] = (L[i] + R[i]) * rv_lv_sm;   /* (the next block's, or this one's) */
         if (rv_asleep && !(wk_run && !wk_lost) && !quiet(sends ? vk : rv_bus, sends ? vk : rv_bus, n)) {
             rv_asleep = rv_dead = 0;               /* one core takes this block's bus: wake on it, not a block late */
             rv_still = 0;
@@ -2702,6 +2744,70 @@ static void render_block(float *outl, float *outr, int n)
             }
             fx_mix = mixv;
         }
+    }
+
+    /* the compressor, last: it takes the punch-ins, the delay and the reverb, and tape stop and reverse */
+    {
+    const int on = cmp > 0.001f || mx_cgain != 0.0f;
+    if (!tl_ready) tl_reset();
+    if (on && c_gain > 0.999f && c_env < 1e-7f && quiet(L, R, n)) {   /* nothing to do */
+        c_env = 0.0f; c_grdb = 0.0f; c_gain = c_target = 1.0f;
+        tl_reset();
+        c_hl = c_hxl = c_hr = c_hxr = 0.0f;
+        for (i = 0; i < n; i++) L[i] = R[i] = 0.0f;
+    } else if (on) {                               /* stereo-linked, soft knee (dbx "Over Easy") */
+        const float thr = comp_threshold(cmp), slope = cmp > 0.001f ? comp_slope(cmp) : 0.0f;
+        const float blk_ms = 16000.0f * INV_SR;    /* the reduction moves every 16 samples, at so many ms a dB */
+        const float up = blk_ms / pl_maxf(mx_catk, 0.01f), down = blk_ms / pl_maxf(mx_crel, 0.01f);
+        const float k_rms = INV_SR / (0.010f + INV_SR);
+        const float k_lim = INV_SR / (0.050f + INV_SR);   /* the limiter lets go in 50 ms */
+        const float hc = 1.0f - PL_TWO_PI * 90.0f * INV_SR;   /* its ears cut below ~90 Hz: a sub no longer pumps the mix */
+        const float kg = 0.02f * 44100.0f * INV_SR;
+        float env = c_env, gain = c_gain, tgt = c_target, grdb = c_grdb, make, heard = 0.0f;
+        float hl = c_hl, hxl = c_hxl, hr = c_hr, hxr = c_hxr;
+        float rat = c_rat, rr;
+        if (c_sd + c_ss > 1e-6f) {                 /* drums only: 1, exactly as before the synths */
+            float t = c_sd / (c_sd + c_ss);
+            rat += (t - rat) * (t < rat ? 0.6f : 0.15f);
+        }
+        c_rat = rat;
+        rr = rat * rat;
+        /* the knob's make-up is the drum bus's: the synths' share of the mix does not push the output clip. GAIN is
+         * the whole output's */
+        make = cmp > 0.001f ? 1.0f + (pl_exp2f(comp_makeup(cmp) / 6.0206f) - 1.0f) * rat : 1.0f;
+        make *= pl_exp2f(mx_cgain / 6.0206f);
+        for (i = 0; i < n; i++) {
+            float al, ar, a, g;
+            hl = hc * (hl + L[i] - hxl); hxl = L[i];
+            hr = hc * (hr + R[i] - hxr); hxr = R[i];
+            al = hl * hl; ar = hr * hr;
+            a = (al > ar ? al : ar) * rr;
+            env += (a - env) * k_rms;              /* RMS: 10 ms */
+            if ((i & 15) == 0) {
+                const float d = comp_gr_db(3.0103f * pl_log2f(env + 1e-12f), thr, slope) - grdb;
+                if (env > heard) heard = env;
+                grdb += d > 0.0f ? pl_minf(d, up) : pl_maxf(d, -down);
+                tgt = grdb > 0.001f ? pl_exp2f(-grdb / 6.0206f) : 1.0f;
+            }
+            gain += (tgt - gain) * kg;
+            g = gain * make;
+            L[i] *= g;
+            R[i] *= g;
+            {
+                const float lim = tl_step(&L[i], &R[i], k_lim);
+                if (1.0f - gain * lim > pk_gr) pk_gr = 1.0f - gain * lim;
+            }
+        }
+        c_hl = hl; c_hxl = hxl; c_hr = hr; c_hxr = hxr;
+        c_env = env; c_gain = gain; c_target = tgt; c_grdb = grdb;
+        if (heard > mt_cin) mt_cin = heard;
+    } else {
+        c_gain = 1.0f; c_grdb = 0.0f; c_env = 0.0f;
+        for (i = n > TL_N ? n - TL_N : 0; i < n; i++) {    /* the delay stays filled: no gap when it comes on */
+            tl_l[tl_w] = L[i]; tl_r[tl_w] = R[i];
+            tl_w = (uint8_t)((tl_w + 1) & (TL_N - 1));
+        }
+    }
     }
 
     if (not_finite(L[n - 1]) || not_finite(R[n - 1]) || not_finite(c_env)) {   /* see panic_reset */
@@ -2920,7 +3026,8 @@ void eng_init(float sample_rate)
 }
 
 
-static uint8_t sm_k[ENG_NMOD] PL_POOL, sm_at PL_POOL;
+static uint8_t sm_k[ENG_NMOD] PL_POOL;
+static uint16_t sm_at PL_POOL;
 static int8_t sm_v[ENG_NMOD] PL_POOL, sm_ds PL_POOL, sm_vs PL_POOL;
 static int16_t sm_ref PL_POOL;                     /* 1 + the sound lock's preset, 0 none */
 void eng_hit_mod(const uint8_t *k, const int8_t *v)
@@ -2930,7 +3037,7 @@ void eng_hit_mod(const uint8_t *k, const int8_t *v)
 }
 void eng_hit_locks(int at, int sref, int dsend, int vsend)
 {
-    sm_at = (uint8_t)at; sm_ref = (int16_t)(sref + 1);
+    sm_at = (uint16_t)at; sm_ref = (int16_t)(sref + 1);
     sm_ds = (int8_t)dsend; sm_vs = (int8_t)vsend;
 }
 static uint8_t sm_len;
@@ -3000,6 +3107,8 @@ void eng_set_track(int ch, float gain, float pan, float drive01, float send01)
 }
 
 void eng_set_echo_level(float g01) { ec_lv = pl_clampf(g01, 0.0f, 1.0f); }
+void eng_set_comp(float atk, float rel, float gain_db) { mx_catk = atk; mx_crel = rel; mx_cgain = gain_db; }
+void eng_set_verb_level(float g01) { rv_lv = pl_clampf(g01, 0.0f, 1.0f); }
 void eng_set_space(float dly_fb, float dly_lp, float dly_hp, float verb_rt, float verb_tone, float verb_hp)
 {
     ec_hc = pl_clampf(dly_hp, 0.0f, 0.5f); rv_hc = pl_clampf(verb_hp, 0.0f, 0.5f);
@@ -3037,13 +3146,14 @@ void eng_note_load(float ld)
 
 void eng_meter_levels(eng_meter_t *m)
 {
-    m->out = mt_out; m->gr = mt_gr; m->heat = mt_heat; m->verb = mt_verb;
+    m->out = mt_out; m->gr = mt_gr; m->heat = mt_heat; m->verb = mt_verb; m->cin = mt_cin;
+    mt_cin = 0.0f;
     mt_out = mt_gr = mt_heat = mt_verb = 0.0f;
 }
 
 void eng_meter(eng_meter_t *m)
 {
-    m->out = mt_out; m->gr = mt_gr; m->heat = mt_heat; m->verb = mt_verb;
+    m->out = mt_out; m->gr = mt_gr; m->heat = mt_heat; m->verb = mt_verb; m->cin = mt_cin;
     m->load_peak = mt_load;
     m->load_avg = mt_span > 0.0f ? mt_busy / mt_span : 0.0f;
     m->over = mt_over;

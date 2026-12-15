@@ -41,7 +41,8 @@ STOCK_SHA256 = {STOCK_V15_SHA256, STOCK_V16_SHA256}
 PORT_RE = re.compile(r"dreamloop|playloop|fm-1|felucca|ota|composite|sinco|usb-midi", re.I)   # never probe other gear
 
 # seconds; the tests shorten them
-DELAY = {"open": 0.3, "start": 2.0, "reply": 0.01, "loader": 3.0, "reboot": 3.0, "retry": 1.0,
+# start_check 0: a DreamLoop build was seen to refuse every reply sent 2 s after UPGRADE and to take them at once
+DELAY = {"open": 0.3, "start_check": 0.0, "start": 2.0, "reply": 0.01, "loader": 3.0, "reboot": 3.0, "retry": 1.0,
          "poll": 1.0, "hs": 1.0, "idle_check": 8.0, "idle_write": 180.0,
          "wait_loader": 30.0, "wait_reboot": 40.0}
 
@@ -318,7 +319,7 @@ class Updater:
         """step 1: the running firmware checks the package and starts the loader"""
         step("start", dev.id.text)
         dev.link.send(UPGRADE)
-        time.sleep(DELAY["start"])
+        time.sleep(DELAY["start_check"])
         served, finished, lost = self.serve(dev.link, image, FINISH_CHECK, DELAY["idle_check"],
                                             lambda k, end: step("check", k))
         dev.link.close()

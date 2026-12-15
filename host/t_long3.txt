@@ -1,0 +1,37 @@
+# patterns longer than a bar: a queued pattern waits for the loop, a song row's repeat counts loops
+wait 4600
+echo == pattern 1: bass 40 steps (3 bars). Queue pattern 2 in bar 1: it comes at bar 4 (6 s)
+tracklen 0 40
+tap SEQ
+wait 500
+tap PLAY
+wait 300
+tap w2
+wait 2500
+pat
+wait 2600
+pat
+wait 900
+pat
+tap PLAY
+wait 500
+echo == locate against ticking, one long pattern and a short one in a song
+tap w1
+wait 500
+tap SEQ
+wait 500
+turn K2 1
+turn K4 1
+turn K4 1
+tap w2
+wait 300
+song
+songmode
+seqcmp 400
+tap PLAY
+wait 6400
+songmode
+wait 6000
+songmode
+wait 2000
+songmode

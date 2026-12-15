@@ -97,9 +97,9 @@ static int32_t acid_coef(const track_t *t, const dvoice_t *v, int32_t e, int32_t
     const int16_t *p = &t->p[P_E0];
     int32_t cut, g, G, G2;
     /* cutoff in 1/16 semitones over MIDI 16 (~20 Hz): CUTOF (0..103 semitones: ~20 Hz .. ~8 kHz) + ENVMD x env (up
-     * to 48) + the accent (env x ACCNT, up to 36; the track's wow, up to 12) */
+     * to 48, below 0 downward) + the accent (env x ACCNT, up to 36; the track's wow, up to 12) */
     cut = clamp(p[2], 0, 127) * 103 * 16 / 127 +
-          (int32_t)(((int64_t)clamp(p[4], 0, 127) * 16 * 48 / 127 * env_q15(e)) >> 15) +
+          (int32_t)(((int64_t)clamp(p[4], -127, 127) * 16 * 48 / 127 * env_q15(e)) >> 15) +
           (int32_t)(((int64_t)v->x[3] * 16 * 36 / 32767 * env_q15(e)) >> 15) +
           (env_q15(t->wow) * 16 * 12 >> 15);
     cut = qlim(cut, 0, 111 * 16);                          /* ~20 Hz .. ~12.5 kHz (MIDI 127) */
@@ -201,6 +201,6 @@ static void acid_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
 
 static const char *const N_ACIDWAVE[2] = {"SAW", "SQR"};
 #define DM_ACID_DEF {"ACID", 1, 0, {PD("TUNE", F_SEMI, -24, 24, 0), PD("DECAY", F_INT, 0, 127, 50), \
-    PD("CUTOF", F_INT, 0, 127, 40), PD("RESO", F_INT, 0, 127, 64), PD("ENVMD", F_INT, 0, 127, 64), \
+    PD("CUTOF", F_INT, 0, 127, 40), PD("RESO", F_INT, 0, 127, 64), PD("ENVMD", F_INT, -127, 127, 64), \
     PD("ACCNT", F_INT, 0, 127, 64), PE("WAVE", N_ACIDWAVE, 0), PD("GATE", F_INT, 0, 127, 56)}, acid_trigger, \
     acid_render, 1, acid_glide, acid_gate}

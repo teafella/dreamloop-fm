@@ -318,7 +318,8 @@ static void print_locks(void)
     printf("locks p%d:", Q.cur_slot + 1);
     for (i = 0; i < NLOCK; i++) {
         const plock_t *l = &S.pat[Q.cur_slot].lk[i];
-        if (l->at) printf(" %d.%d:%d=%d", (l->at - 1) / 16, (l->at - 1) % 16 + 1, l->tgt, l->val);
+        const int at = lk_at(Q.cur_slot, i);
+        if (at) printf(" %d.%d:%d=%d", (at - 1) / MAXSTEPS, (at - 1) % MAXSTEPS + 1, l->tgt, l->val);
     }
     printf("\n");
 }
@@ -501,7 +502,7 @@ int main(int argc, char **argv)
             printf(" lfo0 %u %u\n", (unsigned)seq_lfo_zero(0), (unsigned)seq_lfo_zero(1));
         }
         else if (!strcmp(cmd, "seqcmp")) {       /* seqcmp N: playing from the top against jumping to step k, every k to N */
-            int first = -1, bad = seq_locate_check(atoi(a), &first);
+            int first = -1, bad; if (S.song_on && S.list.n) { Q.cur_slot = S.list.row[0].pat; Q.run_from = 0; } bad = seq_locate_check(atoi(a), &first);
             printf("seqcmp %d: %d differ (first %d)\n", atoi(a), bad, first);
         }
         else if (!strcmp(cmd, "tracklen")) { track_t *t = &S.pat[Q.cur_slot].t[atoi(a) % NLANE]; t->len = (uint8_t)atoi(b); if (n >= 4) t->div = (uint8_t)atoi(arg3); }   /* tracklen LANE STEPS [DIV] */
@@ -542,7 +543,7 @@ int main(int argc, char **argv)
         else if (!strcmp(cmd, "steps")) {        /* the current track's steps as a row: . note, number = vol */
             int i, t = a[0] ? atoi(a) : Q.cur;
             char row[17];
-            for (i = 0; i < 16; i++) { const step_t *st = &S.pat[Q.cur_slot].t[t].s[i]; row[i] = st->on ? (char)('0' + st->vol) : '.'; }
+            for (i = 0; i < 16; i++) { const step_t *st = &trk_step(&S.pat[Q.cur_slot].t[t], i)[0]; row[i] = st->on ? (char)('0' + st->vol) : '.'; }
             row[16] = 0;
             printf("slot %d track %d: %s len=%d 1/%d\n", Q.cur_slot + 1, t, row, S.pat[Q.cur_slot].t[t].len, trk_note(&S.pat[Q.cur_slot].t[t]));
         }
@@ -601,7 +602,7 @@ int main(int argc, char **argv)
                                !(t == 2 && lab_role(v) == ROLE_PERC);   /* (M: a perc too) */
                         eng += lab_engine(v->p);
                         if (t < TRK_PERC) {      /* the gates: a drum on B S M is never stretched; the rest, a spread */
-                            const step_t *x = S.pat[Q.cur_slot].t[t].s;
+                            const step_t *x = S.pat[Q.cur_slot].t[t].s0;
                             const int role = lab_role(v);
                             int s;
                             for (s = 0; s < STEPS; s++) if (x[s].on) {
@@ -654,13 +655,403 @@ int main(int argc, char **argv)
             int c, r, bad = 0;
             for (r = 0; r < 5; r++)
                 for (c = 0; c < NSUBS; c++) {
-                    step_t *st = &S.pat[0].t[0].s[0];
+                    step_t *st = trk_step_w(&S.pat[0].t[0], 0);
                     int len;
                     *st = step_default(0); st->rat = R[r]; cond_set(st, c);
                     len = store_song_encode(sb, sizeof sb);
                     if (len < 0 || store_song_decode(sb, len) || cond_index(st) != c || st->rat != R[r] || !st->on) bad++;
                 }
             printf("subtrip: %d saves, %d wrong\n", 5 * NSUBS, bad);
+        }
+        else if (!strcmp(cmd, "long")) {         /* the pattern's lanes: length, then each page's steps (volume, . off) */
+            int l, k, i, c = 0;
+            printf("long: view %d, pages live %d, locks", ui_page(cur_lane()) + 1, pages_live());
+            for (i = 0; i < NLOCK; i++) if (lk_at(Q.cur_slot, i)) c++;
+            printf(" %d, pattern %d, bars %d\n", c, Q.cur_slot + 1, pattern_bars(&S.pat[Q.cur_slot]));
+            for (l = 0; l < NLANE; l++) {
+                const track_t *t = &S.pat[Q.cur_slot].t[l];
+                printf("  %s len %d:", lane_name(l), t->len);
+                for (k = 0; k < trk_npages(t); k++) {
+                    printf(" ");
+                    for (i = 0; i < 16; i++) { const step_t *st = trk_step(t, k * 16 + i); putchar(st->on ? '0' + st->vol : '.'); }
+                }
+                printf("\n");
+            }
+        }
+        else if (!strcmp(cmd, "locksat")) {      /* every lock: its lane and step */
+            int i;
+            printf("locksat:");
+            for (i = 0; i < NLOCK; i++) if (lk_at(Q.cur_slot, i)) printf(" %d/%d", (lk_at(Q.cur_slot, i) - 1) / MAXSTEPS, (lk_at(Q.cur_slot, i) - 1) % MAXSTEPS + 1);
+            printf("\n");
+        }
+        else if (!strcmp(cmd, "keep") || !strcmp(cmd, "same")) {   /* keep NAME: the song's bytes; same NAME: still them? */
+            static uint8_t store[8][1 << 16];
+            static int klen[8];
+            static uint8_t now[1 << 16];
+            static step_t notes[8][SLOTS][NLANE][MAXSTEPS];   /* (the same steps can be saved more than one way) */
+            int sl, l, k, diff = 0;
+            const int i = atoi(a) & 7, len = store_song_encode(now, (int)sizeof now);
+            for (sl = 0; sl < SLOTS; sl++) for (l = 0; l < NLANE; l++) for (k = 0; k < MAXSTEPS; k++) {
+                const step_t *p = trk_step(&S.pat[sl].t[l], k);
+                if (cmd[0] == 'k') notes[i][sl][l][k] = *p;
+                else diff += p->on != notes[i][sl][l][k].on || (p->on && memcmp(p, &notes[i][sl][l][k], sizeof *p));
+            }
+            if (cmd[0] == 'k') { memcpy(store[i], now, (size_t)(len > 0 ? len : 0)); klen[i] = len; printf("keep %d: %d bytes\n", i, len); }
+            else printf("same %d: %s (%d bytes, %d steps differ)\n", i, len == klen[i] && !memcmp(now, store[i], (size_t)len) ? "yes" : "NO", len, diff);
+        }
+        else if (!strcmp(cmd, "trip")) {         /* encode, decode, encode: the same bytes? */
+            static uint8_t x[1 << 16], y[1 << 16];
+            const int n = store_song_encode(x, (int)sizeof x), r = n > 0 ? store_song_decode(x, n) : -2, m = store_song_encode(y, (int)sizeof y);
+            undo_reset();
+            printf("trip: %d bytes, decode %d, %s\n", n, r, n == m && !memcmp(x, y, (size_t)n) ? "same" : "DIFFERENT");
+        }
+        else if (!strcmp(cmd, "sharecheck")) {   /* a full-size pattern copied into all the others, edited, saved, loaded */
+            static uint8_t x[1 << 16], y[1 << 16];
+            int sl, l, k, bad = 0, n1, n2, m;
+            song_new();
+            for (l = 0; l < NLANE; l++) {
+                track_t *t = &S.pat[0].t[l];
+                t->len = MAXSTEPS;
+                for (k = 0; k < MAXSTEPS; k += 3) { step_t *st = trk_step_w(t, k); st->on = 1; st->vol = (uint8_t)(1 + (k + l) % 7); st->len = 6; st->snd = (int8_t)(l >= TRK_PERC ? l - TRK_PERC : 0); }
+            }
+            n1 = store_song_encode(x, (int)sizeof x);
+            for (sl = 1; sl < SLOTS; sl++) pattern_copy(sl, 0);
+            m = pages_live();
+            n2 = store_song_encode(x, (int)sizeof x);
+            printf("sharecheck: live %d after 15 copies; song %d > %d bytes\n", m, n1, n2);
+            { int r = store_song_decode(x, n2), n = store_song_encode(y, (int)sizeof y);
+              if (r || n != n2 || memcmp(x, y, (size_t)n2)) bad++;
+              printf("  load: decode %d, live %d, same bytes %d\n", r, pages_live(), n == n2 && !memcmp(x, y, (size_t)n2)); }
+            for (sl = 1; sl < SLOTS; sl++)
+                for (l = 0; l < NLANE; l++) for (k = 0; k < MAXSTEPS; k++)
+                    if (memcmp(trk_step(&S.pat[sl].t[l], k), trk_step(&S.pat[0].t[l], k), sizeof(step_t))) bad++;
+            /* at the limit: an edit of a shared page is refused, and nothing else changes */
+            trk_step_w(&S.pat[1].t[0], 21)->vol = 5;
+            if (trk_step(&S.pat[0].t[0], 21)->vol == 5 || trk_step(&S.pat[1].t[0], 21)->vol == 5 || pages_live() != m) bad++;
+            /* room made: the edit lands in that pattern only */
+            S.pat[0].t[1].len = 16; 
+            for (sl = 0; sl < SLOTS; sl++) S.pat[sl].t[1].len = 16;
+            trk_step_w(&S.pat[1].t[0], 21)->vol = 5;
+            if (trk_step(&S.pat[1].t[0], 21)->vol != 5 || trk_step(&S.pat[0].t[0], 21)->vol == 5 || trk_step(&S.pat[2].t[0], 21)->vol == 5) bad++;
+            { int r, n = store_song_encode(x, (int)sizeof x);
+              r = store_song_decode(x, n);
+              if (r || trk_step(&S.pat[1].t[0], 21)->vol != 5 || trk_step(&S.pat[2].t[0], 21)->vol == 5 || store_song_encode(y, (int)sizeof y) != n || memcmp(x, y, (size_t)n)) bad++; }
+            printf("  edits: live %d, bad %d\n", pages_live(), bad);
+            {   int r, n, over;
+                song_new();
+                for (sl = 0; sl < 2; sl++) {
+                    for (l = 0; l < NLANE; l++) { track_t *t = &S.pat[sl].t[l]; t->len = MAXSTEPS;
+                        for (k = 0; k < MAXSTEPS; k += 3) { step_t *st = trk_step_w(t, k); st->on = 1; st->vol = (int8_t)(2 + sl); st->len = 6; st->bln = 6; st->met = 1; st->prob = 100; st->rat = 1; st->snd = (int8_t)(l >= TRK_PERC ? l - TRK_PERC : 0); } }
+                    if (!sl) { undo_break(); undo_touch(U_PATTERN, 0, 0); for (l = 0; l < NLANE; l++) trk_wipe(&S.pat[0].t[l]); }
+                }
+                Q.cur_slot = 0; run_ms(600);
+                set("UNDO", 1); run_ms(80); set("UNDO", 0); run_ms(34);
+                over = pages_live();
+                n = store_song_encode(x, (int)sizeof x);
+                r = store_song_decode(x, n);
+                if (pages_live() != over) printf("  FAIL: %d pages after loading, %d before\n", pages_live(), over);
+                printf("  over the limit: live %d, saved %d bytes, decode %d, live %d, same %d\n", over, n, r, pages_live(), store_song_encode(y, (int)sizeof y) == n && !memcmp(x, y, (size_t)n));
+            }
+        }
+        else if (!strcmp(cmd, "sharefuzz")) {    /* sharefuzz N FULL UNDO: random edits on copied patterns with the panel; no other pattern changes */
+            static const char *const KN[] = {"K1", "K2", "K3", "K4", "PRESETS"}, *const BL[] = {"K", "S", "H", "S1", "S2", "S3", "S4"};
+            static step_t snap[SLOTS][NLANE][MAXSTEPS]; static uint8_t slen[SLOTS][NLANE];
+            static int slk[SLOTS][NLOCK]; int lockbad = 0, lockmax = 0;
+#define LOCKV(sl, i) (lk_at(sl, i) ? lk_at(sl, i) * 65536 + S.pat[sl].lk[i].tgt * 256 + (uint8_t)S.pat[sl].lk[i].val : 0)
+            const int N = atoi(a), NSL = 6, full = atoi(b), undos = atoi(arg3);
+            unsigned seed = 1234;
+            int it, sl, l, k, bad = 0, changed = 0, max = 0, refused = 0;
+            int did[10] = {0};
+#define RN(m) ((int)((seed = seed * 1103515245u + 12345u) >> 16) % (m))
+            song_new();
+            for (l = 0; l < NLANE; l++) {
+                track_t *t = &S.pat[0].t[l];
+                t->len = (uint8_t)(full ? MAXSTEPS : 48);
+                for (k = 0; k < trk_len(t); k += 3) { step_t *st = trk_step_w(t, k); st->on = 1; st->vol = 5; st->len = 6; st->bln = 6; st->met = 1; st->prob = 100; st->rat = 1; st->snd = (int8_t)(l >= TRK_PERC ? l - TRK_PERC : 0); }
+            }
+            for (sl = 1; sl < NSL; sl++) pattern_copy(sl, 0);
+            for (it = 0; it < N; it++) {
+                const int r = RN(NSL), op = RN(10);
+                int target = r, w = RN(16), lane = RN(NLANE);
+                char wk[8];
+                sprintf(wk, "w%d", w + 1);
+                Q.cur_slot = (uint8_t)r; Q.queued = -1;
+                U.page = PG_STEP; U.full_redraw = 1; run_ms(34);
+                set(BL[RN(7)], 1); run_ms(60); set(BL[0], 0);
+                for (k = 0; k < 7; k++) set(BL[k], 0);
+                run_ms(34);
+                for (k = RN(4); k > 0; k--) { const char *o = RN(2) ? "OCT+" : "OCT-"; set(o, 1); run_ms(50); set(o, 0); run_ms(34); }
+                for (sl = 0; sl < SLOTS; sl++) for (l = 0; l < NLANE; l++) {
+                    slen[sl][l] = S.pat[sl].t[l].len;
+                    for (k = 0; k < MAXSTEPS; k++) snap[sl][l][k] = *trk_step(&S.pat[sl].t[l], k);
+                }
+                did[op]++;
+                if (RN(3) == 0) { const int ln = RN(NLANE), at = RN(trk_len(&S.pat[r].t[ln])); if (trk_step(&S.pat[r].t[ln], at)->on) lk_set(r, ln, at, LT_PAN, RN(41) - 20); }
+                for (sl = 0; sl < SLOTS; sl++) for (k = 0; k < NLOCK; k++) slk[sl][k] = LOCKV(sl, k);
+                run_ms(600); undo_break();
+                if (op == 0) { set(wk, 1); run_ms(60); set(wk, 0); run_ms(34); }
+                else if (op == 1) { int i, c = RN(9) - 4; const char *kn = KN[RN(5)];
+                    set(wk, 1); run_ms(500); for (i = 0; i < NENC; i++) if (!strcmp(kn, ENC[i])) in.enc[i] = (int16_t)(c ? c : 3); run_ms(34); set(wk, 0); run_ms(34); }
+                else if (op == 2) { const char *o = RN(2) ? "OCT+" : "OCT-"; U.page = PG_TRACK; run_ms(34); set(o, 1); run_ms(60); set(o, 0); run_ms(34); }
+                else if (op == 3) { const int x = RN(3), y = (x + 1 + RN(2)) % 3; U.page = PG_TRACK; run_ms(34);
+                    set(BL[x], 1); run_ms(300); set(BL[y], 1); run_ms(80); set(BL[y], 0); run_ms(34); set(BL[x], 0); run_ms(34); }
+                else if (op == 4) { set("ARP", 1); run_ms(80); set("ARP", 0); run_ms(50); }
+                else if (op == 5) { set(wk, 1); run_ms(400); set(BL[3 + RN(4)], 1); run_ms(80); for (k = 3; k < 7; k++) set(BL[k], 0); run_ms(34); set(wk, 0); run_ms(34); }
+                else if (op == 6) { set("CLEAR", 1); run_ms(60); set(wk, 1); run_ms(80); set(wk, 0); run_ms(34); set("CLEAR", 0); run_ms(34); }
+                else if (op == 7) { char src[8], dst[8]; target = (r + 1 + RN(NSL - 1)) % NSL; sprintf(src, "w%d", r + 1); sprintf(dst, "w%d", target + 1); U.page = PG_PATTERN; run_ms(34); set(src, 1); run_ms(120); set(dst, 1); run_ms(80); set(dst, 0); run_ms(34); set(src, 0); run_ms(34); Q.queued = -1; }
+                else if (op == 8) { static uint8_t x[1 << 16]; const int len = store_song_encode(x, (int)sizeof x); if (len < 0 || store_song_decode(x, len)) bad++; target = -1; }
+                else { undo_break(); undo_touch(U_TRACK, r, lane); { track_t *t = &S.pat[r].t[lane]; step_t *st = trk_step_w(t, RN(trk_len(t))); st->on ^= 1; st->vol = 2; st->len = 6; st->bln = 6; st->met = 1; st->prob = 100; st->rat = 1; st->snd = (int8_t)(lane >= TRK_PERC ? lane - TRK_PERC : 0); } }
+                run_ms(34);
+                for (sl = 0; sl < SLOTS; sl++) {
+                    int diff = 0;
+                    for (l = 0; l < NLANE; l++) {
+                        const track_t *t = &S.pat[sl].t[l];
+                        const int n = trk_len(t) < (slen[sl][l] ? slen[sl][l] : 16) ? trk_len(t) : (slen[sl][l] ? slen[sl][l] : 16);
+                        if (sl != target && t->len != slen[sl][l]) diff++;
+                        /* (hidden steps past a track's end may be given up for room) */
+                        for (k = 0; k < n; k++) {
+                            const step_t *p = trk_step(t, k);
+                            if (p->on != snap[sl][l][k].on || (p->on && memcmp(p, &snap[sl][l][k], sizeof *p))) diff++;
+                        }
+                    }
+                    if (sl == target) changed += diff != 0;
+                    else if (diff) { if (bad < 5) printf("  it %d op %d on %d: pattern %d changed (%d)\n", it, op, r, sl, diff); bad++; }
+                }
+                if (undos && op != 8 && op != 7 && RN(2)) {   /* UNDO straight after: the other patterns stay */
+                    int mine = 0, d = 0;
+                    for (l = 0; l < NLANE; l++) { const track_t *t = &S.pat[r].t[l];
+                        mine += t->len != slen[r][l];
+                        for (k = 0; k < trk_len(t); k++) mine += trk_step(t, k)->on != snap[r][l][k].on; }
+                    if (mine) {
+                        set("UNDO", 1); run_ms(80); set("UNDO", 0); run_ms(34);
+                        for (sl = 0; sl < SLOTS; sl++) if (sl != r) for (l = 0; l < NLANE; l++) for (k = 0; k < (slen[sl][l] ? slen[sl][l] : 16); k++) {
+                            const step_t *p = trk_step(&S.pat[sl].t[l], k);
+                            d += p->on != snap[sl][l][k].on || (p->on && memcmp(p, &snap[sl][l][k], sizeof *p)); }
+                        if (d) { printf("  it %d: undo changed another pattern\n", it); bad++; }
+                    }
+                }
+                for (sl = 0; sl < SLOTS; sl++) if (sl != target && !(op == 7 && sl == r)) {
+                    int gone = 0, held = 0;       /* the same locks, in whatever order */
+                    for (k = 0; k < NLOCK; k++) { int j; held += LOCKV(sl, k) != 0;
+                        if (slk[sl][k]) { for (j = 0; j < NLOCK && LOCKV(sl, j) != slk[sl][k]; j++) {} gone += j == NLOCK; } }
+                    if (held > lockmax) lockmax = held;
+                    if (gone) { if (lockbad < 5) printf("  it %d op %d on %d: pattern %d lost %d locks\n", it, op, r, sl, gone); lockbad++; }
+                }
+                if (pages_live() > max) max = pages_live();
+                if (strstr(U.toast, "no room")) { refused++; U.toast[0] = 0; }
+            }
+            printf("sharefuzz %d (%s): changed their own pattern %d, another pattern changed %d, pages max %d, no room %d\n  ops", N, full ? "full" : "roomy", changed, bad, max, refused);
+            for (k = 0; k < 10; k++) printf(" %d", did[k]);
+            printf("\n  locks: a pattern holding up to %d, another pattern's lost %d times", lockmax, lockbad);
+            printf("\n");
+        }
+        else if (!strcmp(cmd, "mergecheck")) {   /* repeats are one page: in a track, after OCT+, by hand; an edit splits */
+            static uint8_t x[1 << 16], y[1 << 16];
+            track_t *t; int k, n, r, l0, l1, l2, bad = 0;
+            static step_t was[MAXSTEPS];
+            song_new(); t = &S.pat[0].t[0]; t->len = 16; Q.cur_slot = 0; Q.cur = 0; U.page = PG_TRACK; U.full_redraw = 1;
+            for (k = 0; k < 16; k += 3) { step_t *st = trk_step_w(t, k); st->on = 1; st->vol = 5; st->len = 6; st->bln = 6; st->met = 1; st->prob = 100; st->rat = 1; }
+            run_ms(100);
+            for (k = 0; k < 3; k++) { set("OCT+", 1); run_ms(60); set("OCT+", 0); run_ms(700); }
+            l0 = pages_live();
+            for (k = 0; k < MAXSTEPS; k++) was[k] = *trk_step(t, k);
+            for (k = 16; k < MAXSTEPS; k++) if (was[k].on != was[k % 16].on) bad++;
+            n = store_song_encode(x, (int)sizeof x); r = store_song_decode(x, n); l1 = pages_live();
+            if (r || l1 != l0 || store_song_encode(y, (int)sizeof y) != n || memcmp(x, y, (size_t)n)) bad++;
+            for (k = 0; k < MAXSTEPS; k++) if (trk_step(t, k)->on != was[k].on) bad++;
+            printf("mergecheck: 16 doubled to %d steps: pages %d, loaded %d, %d bytes\n", t->len, l0, l1, n);
+            /* an edit of one repeat: that one only */
+            trk_step_w(t, 49)->on = 1; trk_step_w(t, 49)->vol = 7; trk_step_w(t, 49)->len = 6; trk_step_w(t, 49)->bln = 6; trk_step_w(t, 49)->met = 1; trk_step_w(t, 49)->prob = 100; trk_step_w(t, 49)->rat = 1;
+            run_ms(100);
+            l1 = pages_live();
+            for (k = 0; k < MAXSTEPS; k++) if (k != 49 && trk_step(t, k)->on != was[k].on) bad++;
+            /* and taken out again by hand: joined again */
+            trk_step_w(t, 49)->on = 0; run_ms(100);
+            l2 = pages_live();
+            /* a page emptied gives its room back; lengthening later finds it empty */
+            for (k = 32; k < 48; k++) if (trk_step(t, k)->on) trk_step_w(t, k)->on = 0;
+            run_ms(100);
+            for (k = 32; k < 48; k++) if (trk_step(t, k)->on) bad++;
+            if (!trk_step(t, 48)->on && was[48].on) bad++;
+            printf("  edited one repeat: pages %d, undone by hand %d, a page cleared %d, bad %d\n", l1, l2, pages_live(), bad);
+            {   int sl, l, wrong = 0;          /* one page named hundreds of times: the counts stop at 255 */
+                song_new();
+                for (l = 0; l < 3; l++) { t = &S.pat[0].t[l]; t->len = MAXSTEPS;
+                    for (k = 16; k < MAXSTEPS; k += 4) { step_t *st = trk_step_w(t, k); st->on = 1; st->vol = 3; st->len = 6; st->bln = 6; st->met = 1; st->prob = 100; st->rat = 1; st->snd = 0; } }
+                run_ms(100);
+                for (sl = 1; sl < SLOTS; sl++) pattern_copy(sl, 0);
+                run_ms(100);
+                l0 = pages_live();
+                trk_step_w(&S.pat[7].t[1], 40)->vol = 8; run_ms(100);
+                for (sl = 0; sl < SLOTS; sl++) for (l = 0; l < 3; l++) for (k = 16; k < MAXSTEPS; k++) {
+                    const step_t *p = trk_step(&S.pat[sl].t[l], k);
+                    wrong += p->on != !(k % 4) || (p->on && p->vol != (sl == 7 && l == 1 && k == 40 ? 8 : 3)); }
+                printf("  one page named %d times: pages %d, then %d, wrong %d\n", 16 * 3 * 7, l0, pages_live(), wrong);
+            }
+        }
+        else if (!strcmp(cmd, "maskcheck")) {    /* pages that fit together are one, masked: each reads as it did */
+            static uint8_t x[1 << 16], y[1 << 16];
+            static const unsigned HITS[7] = {0x1111, 0x0101, 0x5555, 0x1110, 0x2222, 0x1111, 0x8421};   /* pages 2..8 */
+            track_t *t = &S.pat[0].t[0];
+            int k, n, r, bad = 0, l0, l1, l2;
+#define WANT(i) ((i) >= 16 && ((HITS[(i) / 16 - 1] >> ((i) % 16)) & 1u))
+#define PUT(st, v) do { (st)->on = 1; (st)->vol = (v); (st)->len = 6; (st)->bln = 6; (st)->met = 1; (st)->prob = 100; (st)->rat = 1; } while (0)
+#define VERIFY(skip) for (k = 16; k < MAXSTEPS; k++) if (k != (skip) && (trk_step(t, k)->on != WANT(k) || (WANT(k) && trk_step(t, k)->vol != 3))) bad++
+            song_new(); t->len = MAXSTEPS; Q.cur_slot = 0;
+            for (k = 16; k < MAXSTEPS; k++) if (WANT(k)) { step_t *st = trk_step_w(t, k); PUT(st, 3); }
+            run_ms(100); l0 = pages_live(); VERIFY(-1);
+            n = store_song_encode(x, (int)sizeof x); r = store_song_decode(x, n); run_ms(100);
+            if (r || store_song_encode(y, (int)sizeof y) != n || memcmp(x, y, (size_t)n)) bad++;
+            VERIFY(-1); l1 = pages_live();
+            /* a note added to page 3, different on page 6 at the same place: those two only */
+            { step_t *st = trk_step_w(t, 32 + 3); PUT(st, 7); } run_ms(100);
+            VERIFY(35); if (trk_step(t, 35)->vol != 7) bad++;
+            { step_t *st = trk_step_w(t, 80 + 3); PUT(st, 2); } run_ms(100);
+            for (k = 16; k < MAXSTEPS; k++) if (k != 35 && k != 83 && trk_step(t, k)->on != WANT(k)) bad++;
+            if (trk_step(t, 35)->vol != 7 || trk_step(t, 83)->vol != 2) bad++;
+            /* a masked page's lock stays its own, and it copies and doubles */
+            pattern_copy(1, 0); trk_step_w(&S.pat[1].t[0], 16)->on = 0; run_ms(100);
+            if (!trk_step(t, 16)->on || trk_step(&S.pat[1].t[0], 16)->on) bad++;
+            l2 = pages_live();
+            n = store_song_encode(x, (int)sizeof x); r = store_song_decode(x, n); run_ms(100);
+            if (r || store_song_encode(y, (int)sizeof y) != n || memcmp(x, y, (size_t)n)) bad++;
+            if (!trk_step(t, 16)->on || trk_step(&S.pat[1].t[0], 16)->on || trk_step(t, 35)->vol != 7 || trk_step(t, 83)->vol != 2) bad++;
+            printf("maskcheck: 7 pages that fit together: %d page, loaded %d; after edits %d; bad %d\n", l0, l1, l2, bad);
+        }
+        else if (!strcmp(cmd, "songcheck")) {    /* songcheck (a.bin): a real song, joined and reloaded, step for step */
+            static uint8_t x[1 << 16], y[1 << 16]; static step_t was[SLOTS][NLANE][MAXSTEPS];
+            FILE *f = fopen("a.bin", "rb"); int len = f ? (int)fread(x, 1, sizeof x, f) : 0;
+            int sl, l, k, n, r, d = 0, a0, a1, a2, pass;
+            if (f) fclose(f);
+            r = store_song_decode(x, len); a0 = pages_live();
+            for (sl = 0; sl < SLOTS; sl++) for (l = 0; l < NLANE; l++) for (k = 0; k < MAXSTEPS; k++) was[sl][l][k] = *trk_step(&S.pat[sl].t[l], k);
+            run_ms(100); a1 = pages_live();
+            for (pass = 0; pass < 2; pass++) {
+                for (sl = 0; sl < SLOTS; sl++) for (l = 0; l < NLANE; l++) for (k = 0; k < MAXSTEPS; k++) { const step_t *p = trk_step(&S.pat[sl].t[l], k), *q = &was[sl][l][k];
+                    d += p->on != q->on || (p->on && memcmp(p, q, sizeof *p)); }
+                if (!pass) { n = store_song_encode(y, (int)sizeof y); r |= store_song_decode(y, n); run_ms(100); }
+            }
+            a2 = pages_live();
+            printf("songcheck: decode %d, pages %d, joined %d, reloaded %d, %d > %d bytes, steps differ %d\n", r, a0, a1, a2, len, n, d);
+        }
+        else if (!strcmp(cmd, "nopack")) { extern int pages_nopack; pages_nopack = atoi(a); }
+        else if (!strcmp(cmd, "playsong")) {     /* playsong LOCKS: long patterns that pack, with everything a step holds */
+            unsigned seed = n > 2 ? (unsigned)atoi(b) : 77;
+            const int locks = atoi(a);
+            static const int TGT[] = {LT_LEVEL, LT_PITCH, LT_PAN, LT_DECAY, LT_TONE, LT_DSEND, LT_VERB, LT_CUTOFF, LT_ATTACK, LT_SUS};
+            int sl, l, k, pg, nl = 0;
+#define R(m) ((int)((seed = seed * 1103515245u + 12345u) >> 16) % (m))
+            song_new();
+            for (sl = 0; sl < 4; sl++) {
+                for (l = 0; l < 5; l++) {
+                    track_t *t = &S.pat[sl].t[l];
+                    step_t motif[16];
+                    memset(motif, 0, sizeof motif);
+                    for (k = 0; k < 16; k++) if (R(3) == 0 || k % 8 == 0) { step_t *m = &motif[k];
+                        m->on = 1; m->vol = 2 + R(7); m->len = 1 + R(12); m->pit = R(13) - 6; m->bnd = R(5) ? 0 : R(9) - 4; m->bln = 1 + R(12);
+                        m->snd = l >= TRK_PERC ? l - TRK_PERC : 0; m->dly = R(4) ? 0 : R(15) - 7; m->pan = R(9) - 4;
+                        m->met = 1; m->mph = 0; if (R(5) == 0) cond_set(m, 1 + R(6)); m->prob = R(6) ? 100 : 60; m->rat = R(6) ? 1 : 2 + R(3); }
+                    t->len = (uint8_t)(l == 0 ? 64 : l == 1 ? 48 : 32);
+                    for (k = 0; k < 16; k++) if (motif[k].on) t->s0[k] = motif[k];
+                    for (pg = 1; pg < (t->len + 15) / 16; pg++) {
+                        step_t buf[16];
+                        memcpy(buf, motif, sizeof buf);
+                        for (k = 0; k < 16; k++) {           /* hits dropped, hits added: what packing feeds on */
+                            if (buf[k].on && R(5) == 0) buf[k].on = 0;
+                            else if (!buf[k].on && R(12) == 0) { buf[k] = motif[0]; buf[k].vol = 1 + pg % 8; }
+                        }
+                        trk_page_put(t, pg, buf);
+                    }
+                }
+                for (k = 0; k < 60; k++) {               /* locks all over, on steps with notes */
+                    const int ln = R(5), st = R(trk_len(&S.pat[sl].t[ln]));
+                    if (!trk_step(&S.pat[sl].t[ln], st)->on) continue;
+                    if (locks) { if (R(8) == 0) lk_set_sound(sl, ln, st, R(20)); else lk_set(sl, ln, st, TGT[R(10)], R(81) - 40); nl++; }
+                    else { if (R(8) == 0) (void)R(20); else { (void)R(10); (void)R(81); } }
+                }
+                S.list.row[sl].pat = (uint8_t)sl; S.list.row[sl].rep = 1; S.list.row[sl].mute = 0;
+            }
+            S.list.n = 4; S.song_on = 1; S.bpm = 150; S.space.damt = 60; S.space.vsend = 100; S.mix.verb = 80;
+            Q.cur_slot = 0; kit_send_all(); mix_send(); ui_mark_dirty();
+            printf("playsong: locks set %d, pages %d\n", nl, pages_live());
+        }
+        else if (!strcmp(cmd, "pagesnow")) printf("pages now %d\n", pages_live());
+        else if (!strcmp(cmd, "longroll")) {    /* longroll LEN: every style, every lane rolled at that length, twice */
+            const int len = atoi(a);
+            int st, l, k, i, bad = 0, thin = 0, pages = 0, lost = 0;
+            for (st = 0; st < NSTYLES; st++) {
+                SET.rnd_style = (uint8_t)st;
+                rnd_kit();
+                for (k = 0; k < 2; k++) for (l = 0; l < NLANE; l++) {
+                    track_t *t = &S.pat[Q.cur_slot].t[l];
+                    int first = 0;
+                    t->len = (uint8_t)len;
+                    static uint8_t p0[1 << 16], p1[1 << 16], p2[1 << 16];
+                    char lab[64];
+                    int n0, n1, n2;
+                    n0 = store_song_encode(p0, (int)sizeof p0);
+                    undo_break();
+                    undo_touch(U_PATTERN, Q.cur_slot, 0);
+                    rnd_track(l);
+                    n1 = store_song_encode(p1, (int)sizeof p1);
+                    if (n0 != n1 || memcmp(p0, p1, (size_t)n0)) {   /* undo and redo, byte for byte */
+                        if (!undo_undo(lab, sizeof lab)) lost++;
+                        n2 = store_song_encode(p2, (int)sizeof p2);
+                        if (n2 != n0 || memcmp(p2, p0, (size_t)n0)) lost++;
+                        undo_redo(lab, sizeof lab);
+                        n2 = store_song_encode(p2, (int)sizeof p2);
+                        if (n2 != n1 || memcmp(p2, p1, (size_t)n1)) lost++;
+                    }
+                    if (trk_len(t) != len) bad++;
+                    for (i = 0; i < 16; i++) first += trk_step(t, i)->on;
+                    for (i = 0; first && i < len / 16; i++) {
+                        int q, c = 0;
+                        for (q = 0; q < 16; q++) c += trk_step(t, i * 16 + q)->on;
+                        pages++; thin += !c;
+                    }
+                }
+                { static uint8_t x[1 << 16], y[1 << 16];
+                  const int n = store_song_encode(x, (int)sizeof x), r = n > 0 ? store_song_decode(x, n) : -2, m = store_song_encode(y, (int)sizeof y);
+                  if (r || n != m || memcmp(x, y, (size_t)n)) bad++; }
+                if (pages_live() > PAGE_LIVE) bad++;
+            }
+            printf("longroll %d: %d styles, pages checked %d, empty %d, bad %d, undo wrong %d\n", len, NSTYLES, pages, thin, bad, lost);
+        }
+        else if (!strcmp(cmd, "chordset")) {    /* chordset T HARMSTEP: track T's sound the CHORD engine */
+            sound_t *v = &KIT(atoi(a) & 3, 0);
+            v->p[0] = 4; v->p[1] = (float)(HORT_PLAITS + 6); v->p[2] = 0; v->p[4] = (float)(int)((atoi(b) + 0.5f) * 127.0f / 11.22f);
+            kit_send_all();
+        }
+        else if (!strcmp(cmd, "chordcheck")) {   /* every chord engine and HARM: bass, then the chords rolled: in one key? */
+            static const uint16_t CT[11] = {0x001, 0x081, 0x0A1, 0x089, 0x489, 0x40D, 0x429, 0x215, 0x815, 0x891, 0x091};
+            static const int E[3] = {6, 22, 23};
+            int e, h, k, i, m, r, rolls = 0, out = 0, whole = 0, name = 0;
+            for (e = 0; e < 3; e++) for (h = 0; h < 11; h++) for (k = 0; k < 20; k++) {
+                sound_t *v = &KIT(1, 0);
+                uint32_t all = 0, notes = 0;
+                int base, off[2], ok = 0, ok1 = 0;
+                char txt[20];
+                v->p[0] = 4; v->p[1] = (float)(HORT_PLAITS + E[e]); v->p[2] = 0; v->p[4] = (float)(int)((h + 0.5f) * 127.0f / 11.22f);
+                if (h == 10) v->p[4] = 120;
+                if (lab_chord(v->p) != h) name++;
+                lab_text(1, 0, 4, txt, sizeof txt);
+                SET.rnd_style = (uint8_t)(k % NSTYLES);
+                rnd_track(0); rnd_track(1); rolls++;
+                for (i = 0; i < 2; i++) { base = rnd_note(KIT(i, 0).p, SHAPE(i, 0).tune, 0); off[i] = ((base % 12) + 12) % 12; }
+                for (i = 0; i < 16; i++) {
+                    const step_t *a = trk_step(&S.pat[Q.cur_slot].t[0], i), *b = trk_step(&S.pat[Q.cur_slot].t[1], i);
+                    if (a->on) { const int pc = (((a->pit + off[0]) % 12) + 12) % 12; all |= 1u << pc; notes |= 1u << pc; }
+                    if (b->on) { const int pc = (((b->pit + off[1]) % 12) + 12) % 12; all |= ((CT[h] << pc) | (CT[h] >> (12 - pc))) & 0xFFFu; notes |= 1u << pc; }
+                }
+                for (m = 0; m < 2; m++) for (r = 0; r < 12; r++) {
+                    const uint32_t sc = m ? 0x9AD : 0xAB5, key = ((sc << r) | (sc >> (12 - r))) & 0xFFFu;
+                    if (!(all & ~key)) ok = 1;
+                    if (!(notes & ~key)) ok1 = 1;
+                }
+                out += !ok1; whole += !ok;
+                if (!k && !e) printf("  harm %d: %s\n", (int)v->p[4], txt);
+            }
+            printf("chordcheck: %d rolls, notes out of key %d, chords with a tone outside %d, chord misread %d\n", rolls, out, whole, name);
         }
         else if (!strcmp(cmd, "songtrip")) {     /* the song out to bytes and back in (what a save and a load do) */
             static uint8_t sb[1 << 17];
@@ -729,7 +1120,7 @@ int main(int argc, char **argv)
                 static const char *const LN[NLANE] = {"B", "S", "M", "D-K", "D-S", "D-H", "D-P"};
                 printf("  %-3s %-9s %-5s key %+d len %2d /%d |", LN[t], KIT(trk, k).name, lab_synth(KIT(trk, k).p) || lab_role(&KIT(trk, k)) >= ROLE_BASS ? "synth" : "drum",
                        SHAPE(trk, k).tune, tr->len, trk_div(tr));
-                for (i = 0; i < 16; i++) { const step_t *x = &tr->s[i]; if (x->on) printf(" %d:%+d/%d%s", i, x->pit, x->len, x->met == 2 ? (x->mph == 2 ? "b" : "a") : ""); }
+                for (i = 0; i < 16; i++) { const step_t *x = &trk_step(tr, i)[0]; if (x->on) printf(" %d:%+d/%d%s", i, x->pit, x->len, x->met == 2 ? (x->mph == 2 ? "b" : "a") : ""); }
                 printf("\n");
             }
         }
@@ -754,12 +1145,12 @@ int main(int argc, char **argv)
             ui_notes_in((uint8_t)strtol(a, 0, 16), (uint8_t)atoi(b), (uint8_t)atoi(arg3));
             printf("note %s %s %s -> last %d %d %d sel %c\n", a, b, arg3, notes_last[0], notes_last[1], notes_last[2], "KSHP"[Q.cur]);
         }
-        else if (!strcmp(cmd, "lfo")) { int k; for (k = 0; k < NLFOS; k++) if (k < NLFO || S.lfo[k].tgt) printf("lfo %d: shape %d rate %d tgt %d dep %d\n", k, S.lfo[k].shape, S.lfo[k].rate, S.lfo[k].tgt, S.lfo[k].dep); }
+        else if (!strcmp(cmd, "lfo")) { int k; for (k = 0; k < NLFOS; k++) if (k < NLFO || CUR_LFO[k].tgt) printf("lfo %d: shape %d rate %d tgt %d dep %d\n", k, CUR_LFO[k].shape, CUR_LFO[k].rate, CUR_LFO[k].tgt, CUR_LFO[k].dep); }
         else if (!strcmp(cmd, "stepv")) {        /* the current track's notes: step:vol/pitch/delay/pan */
             int i, t = a[0] ? atoi(a) : Q.cur;
             printf("track %d:", t);
             for (i = 0; i < 16; i++) {
-                const step_t *st = &S.pat[Q.cur_slot].t[t].s[i];
+                const step_t *st = &trk_step(&S.pat[Q.cur_slot].t[t], i)[0];
                 if (st->on) printf(" %d:%d/%d/%d/%d", i + 1, st->vol, st->pit, st->dly, st->pan);
                 if (st->on && st->met > 1) { char m[5]; sub_text(st, m); printf("%s", m); }
             }
@@ -767,7 +1158,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(cmd, "setstep")) {      /* setstep T I [SND]: a default note on track T (0..3), step I (0..15) of the pattern in use */
             const int lane = (atoi(a) & 3) == TRK_PERC ? TRK_PERC + (n >= 4 ? atoi(arg3) & 3 : 0) : atoi(a) & 3;
-            step_t *st = &S.pat[Q.cur_slot].t[lane].s[atoi(b) & 15];
+            step_t *st = trk_step_w(&S.pat[Q.cur_slot].t[lane], atoi(b) % MAXSTEPS);
             *st = step_default(atoi(a) & 3);
             if (n >= 4) st->snd = (int8_t)(atoi(arg3) & 3);
             if (n >= 5) st->pit = (int8_t)atoi(arg4);
@@ -806,7 +1197,7 @@ int main(int argc, char **argv)
             for (nn = 0; nn < SLOTS; nn++) {
                 S.kown[nn] = 1;
                 for (t = 0; t < NLANE; t++) {
-                    for (i = 0; i < 16; i++) { step_t *st = &S.pat[nn].t[t].s[i]; st->on = 1; st->vol = (uint8_t)(1 + (i * 7 + nn) % 7); }
+                    for (i = 0; i < 16; i++) { step_t *st = trk_step_w(&S.pat[nn].t[t], i); st->on = 1; st->vol = (uint8_t)(1 + (i * 7 + nn) % 7); }
                     if (nn < 4 && t < NTRK) for (k = 0; k < 4; k++) S.kit[nn][t][k].p[1] += 0.001f * (float)(nn + 1);
                 }
             }
@@ -862,7 +1253,7 @@ int main(int argc, char **argv)
                 off[t] = e == 12 ? 4 : 0;
                 for (k = 0; k < STEPS; k++)
                     if (L[t][k] != -1) {          /* (-1: a rest; the lines have no B below) */
-                        step_t *st = &S.pat[Q.cur_slot].t[t].s[k];
+                        step_t *st = trk_step_w(&S.pat[Q.cur_slot].t[t], k);
                         *st = step_default(0);
                         st->pit = (int8_t)(L[t][k] + up - off[t]);
                     }
@@ -882,22 +1273,22 @@ int main(int argc, char **argv)
                         const int wide = Q.ev_sub == 2 ? 2 : 4, from = Q.ev_sub == 2 ? k & ~1 : 12;
                         unsigned held = 0, mine = 0;
                         int l, q;
-                        if (!t && !k && (!e || !e->on || e->pit != tr->s[0].pit)) root++;
+                        if (!t && !k && (!e || !e->on || e->pit != trk_step(tr, 0)[0].pit)) root++;
                         if (turn)                          /* the original chord here, from the tonic */
                             for (l = 0; l < 3; l++) {
                                 const track_t *o = &S.pat[Q.cur_slot].t[l];
                                 unsigned h = 0;
                                 for (q = from; q < from + wide; q++)
-                                    if (o->s[q].on) for (x = 0; x < (voices && l == 1 ? 3 : 1); x++)
-                                        h |= 1u << (((o->s[q].pit + off[l] + (x == 1 ? 4 : x == 2 ? 7 : 0) - up) % 12 + 12) % 12);
+                                    if (trk_step(o, q)[0].on) for (x = 0; x < (voices && l == 1 ? 3 : 1); x++)
+                                        h |= 1u << (((trk_step(o, q)[0].pit + off[l] + (x == 1 ? 4 : x == 2 ? 7 : 0) - up) % 12 + 12) % 12);
                                 for (q = from + STEPS - 1; !h && q > from; q--)
-                                    if (o->s[q % STEPS].on) for (x = 0; x < (voices && l == 1 ? 3 : 1); x++)
-                                        h |= 1u << (((o->s[q % STEPS].pit + off[l] + (x == 1 ? 4 : x == 2 ? 7 : 0) - up) % 12 + 12) % 12);
+                                    if (trk_step(o, q % STEPS)[0].on) for (x = 0; x < (voices && l == 1 ? 3 : 1); x++)
+                                        h |= 1u << (((trk_step(o, q % STEPS)[0].pit + off[l] + (x == 1 ? 4 : x == 2 ? 7 : 0) - up) % 12 + 12) % 12);
                                 held |= h;
                             }
-                        if (e && e->on && tr->s[k].on && e->pit != tr->s[k].pit) {
+                        if (e && e->on && trk_step(tr, k)[0].on && e->pit != trk_step(tr, k)[0].pit) {
                             int first = 0;
-                            while (!tr->s[first].on) first++;
+                            while (!trk_step(tr, first)[0].on) first++;
                             if (k == first && !turn) landed++;
                         }
                         if (!e || !e->on) continue;
@@ -908,10 +1299,10 @@ int main(int argc, char **argv)
                             else if (!((0xAB5 >> rel) & 1)) out++;
                         }
                         if (turn && (WANT[ci] & held) && t && !(voices && t == 1) && !(mine & WANT[ci] & held)) unshared++;
-                        if (turn && !(WANT[ci] & held) && tr->s[k].on && Q.ev[t][k].op == 0 && e->pit != tr->s[k].pit) unshared++;
+                        if (turn && !(WANT[ci] & held) && trk_step(tr, k)[0].on && Q.ev[t][k].op == 0 && e->pit != trk_step(tr, k)[0].pit) unshared++;
                         if (e->rat > 1) rats++;
-                        if (tr->s[k].on && e->pit != tr->s[k].pit) moved++;
-                        if (!tr->s[k].on) added++;
+                        if (trk_step(tr, k)[0].on && e->pit != trk_step(tr, k)[0].pit) moved++;
+                        if (!trk_step(tr, k)[0].on) added++;
                     }
                 }
             }
@@ -933,7 +1324,7 @@ int main(int argc, char **argv)
                     for (l = 0; l < NLANE; l++) rnd_track((TRK_PERC + l) % NLANE);
                     for (l = 0; l < NLANE; l++) {
                         const track_t *tr = &S.pat[Q.cur_slot].t[l];
-                        for (k = 0; k < (tr->len ? tr->len : STEPS); k++) c[l] += tr->s[k].on && tr->s[k].met > 1;
+                        for (k = 0; k < (tr->len ? tr->len : STEPS); k++) c[l] += trk_step(tr, k)[0].on && trk_step(tr, k)[0].met > 1;
                     }
                 }
                 printf("subroll %-9s B%d S%d M%d K%d S%d H%d P%d\n", style_name(st), c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
@@ -964,7 +1355,7 @@ int main(int argc, char **argv)
                             static const int8_t SC[7] = {0, 2, 4, 5, 7, 9, 11};
                             if (l == lane) continue;
                             for (k = 0; k < 4 && n7 < 7; k++, n7++) {
-                                step_t *s = &S.pat[Q.cur_slot].t[l].s[k * 4];
+                                step_t *s = trk_step_w(&S.pat[Q.cur_slot].t[l], k * 4);
                                 *s = step_default(0);
                                 s->pit = (int8_t)(SC[n7] + up - off[l]);
                             }
@@ -979,7 +1370,7 @@ int main(int argc, char **argv)
                     }
                     if (!all) {
                         for (k = 0; k < STEPS; k++) {
-                            const step_t *s = &S.pat[Q.cur_slot].t[lane].s[k];
+                            const step_t *s = &trk_step(&S.pat[Q.cur_slot].t[lane], k)[0];
                             if (!s->on) continue;
                             rolled++;
                             for (x = 0; x < (voice[lane] == 6 && KIT(lane, 0).p[0] > 3.5f && KIT(lane, 0).p[0] < 4.5f ? 3 : 1); x++)
@@ -994,7 +1385,7 @@ int main(int argc, char **argv)
                                 int out = 0;
                                 for (l = 0; l < 3; l++)
                                     for (k = 0; k < STEPS; k++) {
-                                        const step_t *s = &S.pat[Q.cur_slot].t[l].s[k];
+                                        const step_t *s = &trk_step(&S.pat[Q.cur_slot].t[l], k)[0];
                                         if (s->on) out += !((kk >> (((s->pit + off[l]) % 12 + 12) % 12)) & 1);
                                     }
                                 if (out < least) least = out;
@@ -1023,7 +1414,7 @@ int main(int argc, char **argv)
                 printf(" P%d:", sl + 1);
                 for (t = 0; t < 4; t++) {
                     unsigned m = 0;
-                    for (st = 0; st < 16; st++) if (S.pat[sl].t[t].s[st].on) m |= 1u << st;
+                    for (st = 0; st < 16; st++) if (trk_step(&S.pat[sl].t[t], st)[0].on) m |= 1u << st;
                     printf(" %04x/%d", m, S.pat[sl].t[t].len);
                 }
             }

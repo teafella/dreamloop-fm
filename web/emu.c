@@ -166,7 +166,7 @@ EXPORT int emu_export_start(int len, int song, int slot, int mutes)
     if (len <= 0 || len > (int)sizeof xbuf || store_song_decode(xbuf, len) != 0) return -1;
     seq_stop();
     if (slot < 0 || slot >= SLOTS) slot = 0;
-    if (song) for (i = 0; i < S.list.n; i++) ticks += (uint32_t)S.list.row[i].rep * STEPS;
+    if (song) for (i = 0; i < S.list.n; i++) ticks += (uint32_t)S.list.row[i].rep * STEPS * (uint32_t)pattern_bars(&S.pat[S.list.row[i].pat]);
     if (song && !ticks) return -2;
     S.song_on = (uint8_t)(song != 0);
     if (!song) ticks = sync_loop_ticks(slot);
@@ -186,7 +186,7 @@ EXPORT int emu_export_info(int len)
     int i, t = 0;
     if (len <= 0 || len > (int)sizeof xbuf || store_song_decode(xbuf, len) != 0) return -1;
     if (S.list.n == 1 && S.list.row[0].rep == 1 && !S.list.row[0].mute) return 0;   /* (as new: no chain) */
-    for (i = 0; i < S.list.n; i++) t += S.list.row[i].rep * STEPS;
+    for (i = 0; i < S.list.n; i++) t += S.list.row[i].rep * STEPS * pattern_bars(&S.pat[S.list.row[i].pat]);
     return t;
 }
 EXPORT int emu_export_bpm(void) { return S.bpm; }
@@ -198,7 +198,7 @@ EXPORT int emu_export_used(void)
         const pattern_t *p = &S.pat[n];
         for (i = 0; i < NLANE; i++) {
             if (p->t[i].len != STEPS || p->t[i].div != 1) used |= 1 << n;
-            for (k = 0; k < STEPS; k++) if (p->t[i].s[k].on) used |= 1 << n;
+            for (k = 0; k < MAXSTEPS; k++) if (trk_step(&p->t[i], k)->on) used |= 1 << n;
         }
         for (k = 0; k < STEPS; k++) if (p->fx[k].mask) used |= 1 << n;
     }

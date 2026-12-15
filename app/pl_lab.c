@@ -385,6 +385,11 @@ void lab_text(int ch, int snd, int k, char *buf, int cap)
     const labp_t *row, *sp;
     float x;
     if (lk_virtual(p, k)) { lxr_text(p, k, buf, cap); return; }
+    if (k == 4 && lab_chord(p) >= 0) {                /* HARM picks a chord: its name, not a share */
+        static const char *const CHORDS[11] = {"OCT", "5TH", "SUS4", "MIN", "MIN7", "MIN9", "MIN11", "6/9", "MAJ9", "MAJ7", "MAJ"};
+        pl_strncpy(buf, CHORDS[lab_chord(p)], (size_t)cap);
+        return;
+    }
     row = lab_row(p, k);
     sp = spec(row, p);
     x = p[k];
@@ -726,6 +731,7 @@ static void engine_dice(float *p, int str)
         const hort_knob_t *d = hort_knob(m, i);
         int lo = d->min, hi = d->max;
         if (hi <= lo || (m == HORT_ACID && i == 0)) continue;     /* no knob, or the bass line's key */
+        if (m == HORT_ACID && i == 4) lo = 0;                     /* a roll's ENVMD stays upward */
         if (str == 3) {
             if (i == 0) { lo = -7; hi = 7; }
             if (i == 1) { lo = 16; hi = 100; }

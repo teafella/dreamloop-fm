@@ -9,7 +9,11 @@
 #include "pl_lxr.h"
 #include "pl_math.h"
 
-#define STEPS 16
+#define STEPS 16                         /* a page of steps (a bar at 1/16): the keys, the screen, the fx lane */
+#define NSTEPPG 8
+#define MAXSTEPS (STEPS * NSTEPPG)        /* a track's longest */
+#define PAGE_LIVE 49                     /* pages past the first the song's tracks may hold, all patterns together */
+#define PL_PAGES (2 * PAGE_LIVE)         /* ... and as many again, for undo's copies of them (pl_pages.c) */
 #define SLOTS 16
 #define NTRK 4
 #define TRK_LETTERS "BSMD"              /* the tracks as shown: bass, synth, melody, drum machine */
@@ -79,8 +83,9 @@ _Static_assert(sizeof(step_t) == 8, "a step is two words");
 extern const int8_t RATCHETS[5];
 
 typedef struct {
-    step_t s[STEPS];
-    uint8_t len, div;                    /* 1..16 steps; 1, 2, 4 sixteenths per step, DIV_32: two steps a sixteenth */
+    step_t s0[STEPS];                    /* the first page; the others through page_read (pl_pages.c) */
+    uint8_t len, div;                    /* 1..128 steps; 1, 2, 4 sixteenths per step, DIV_32: two steps a sixteenth */
+    uint8_t pg[NSTEPPG - 1];              /* pages 2..8 in the pool, from 1; 0: empty */
 } track_t;
 #define DIV_32 0x82                      /* 1/32 (1.4; older firmware loads it as 1/16) */
 static inline int trk_div(const track_t *t) { return t->div == 2 || t->div == 4 ? t->div : 1; }  /* sixteenths a step */
@@ -104,8 +109,10 @@ static inline float fx_amt_max(int k) { return k == FX_TAPE ? (1.1f - 0.1f) / (2
 
 /* a parameter lock: one step's own offset on a value of its sound (or the sound it plays instead) */
 #define NLOCK 64                         /* per pattern */
-typedef struct { uint8_t at, tgt; int8_t val; } plock_t;   /* at: 0 free, else LK_AT(lane, step) */
-#define LK_AT(lane, step) ((uint8_t)((lane) * 16 + (step) + 1))
+/* at: the low 8 bits of LK_AT(lane, step), 0 with the high bits 0: free. The high 2 bits: pattern_t.lkhi,
+ * two a lock, right behind the locks (the engine reads them there) */
+typedef struct { uint8_t at, tgt; int8_t val; } plock_t;
+#define LK_AT(lane, step) ((uint16_t)((lane) * MAXSTEPS + (step) + 1))
 #define LK_SRC 200                       /* tgt: a sound lock, which kind of sound (val as a byte) */
 #define LK_NUM 204                       /* tgt 204..207: its number among that kind (high bits in tgt, low in val) */
 
@@ -113,7 +120,41 @@ typedef struct {
     track_t t[NLANE];                    /* by lane */
     fxstep_t fx[STEPS];
     plock_t lk[NLOCK];
+    uint8_t lkhi[NLOCK / 4];
 } pattern_t;
+_Static_assert(sizeof(plock_t) == 3, "locks are three bytes");
+
+/* ------------------------------------------------------------ pages (pl_pages.c) */
+static inline int trk_len(const track_t *t) { return t->len ? t->len : STEPS; }
+static inline int trk_npages(const track_t *t) { return (trk_len(t) + STEPS - 1) / STEPS; }
+#define NVAR 96                          /* masked pages: a pool page with some of its steps off */
+#define PG_IDS (PL_PAGES + NVAR)         /* what track_t.pg names: pool pages, then masked ones */
+const step_t *page_read(const track_t *t, int pg, step_t *buf);   /* 16 steps to read (in buf, or where they lie) */
+const step_t *trk_step(const track_t *t, int s);       /* one step to read */
+int page_base(int id, unsigned *mask);                 /* the pool page behind a number, and which of its steps */
+const step_t *page_data(int base);
+int page_ref(int base, unsigned mask);                 /* the number for these steps of a pool page (0: none free) */
+int page_load(const step_t *p);                        /* a pool page with these (name it at once) */
+step_t *trk_page_w(track_t *t, int pg);                /* ... to write: a track of the song's own */
+static inline step_t *trk_step_w(track_t *t, int s) { return &trk_page_w(t, s / STEPS)[s % STEPS]; }
+void trk_wipe(track_t *t);                             /* every step off */
+void trk_trim(track_t *t);                             /* pages with no note go */
+int trk_same(const track_t *a, const track_t *b);
+int pages_live(void);                                  /* different pages the song's tracks hold */
+int page_new(const track_t *t, int pg);                /* would writing this page take one more? */
+void pages_loading(int on);                             /* a song being read: no limit but the pool's */
+int trk_page_put(track_t *t, int pg, const step_t *src);   /* a whole page, shared with an equal one; 0: no room */
+int page_find(const step_t *p);                        /* a page of the song's that holds these (0: none) */
+void pages_tidy(void);                                 /* join equal pages; only with no step held */
+int pages_room(int need);                              /* may it hold that many more? (hidden pages given up first) */
+/* undo's side: count its entries' pages; give up its oldest entry (0: none left) */
+void undo_count_pages(uint8_t *cnt);
+int undo_evict(void);
+static inline void page_count(const track_t *t, uint8_t *cnt)
+{
+    int k;
+    for (k = 0; k < NSTEPPG - 1; k++) if (t->pg[k] && t->pg[k] <= PG_IDS && cnt[t->pg[k] - 1] < 255) cnt[t->pg[k] - 1]++;
+}
 
 /* ------------------------------------------------------------ sounds */
 typedef struct { char name[NAME_N]; float p[ENG_NPARAM]; uint8_t x[ENG_NX]; } sound_t;
@@ -156,7 +197,7 @@ _Static_assert(LT_CUTOFF - LT_SYN + 1 == EM_CUTOFF && LT_LXR - LT_SYN + 1 == EM_
 #define LFO_DRUM (NTRK + 1)              /* the first drum's own LFO */
 #define NLFO (LFO_DRUM + 4)              /* 0: all tracks; 1..4: B S M D; 5..8: D's kick, snare, hat, perc */
 #define NLRATE 8                         /* 1/16 1/8 1/4 1/2 1 2 4 8 bars, always on the tempo */
-#define NLFOSET 4                        /* LFOs on each: n, n + NLFO (LFO 2), LFO 3, LFO 4 */
+#define NLFOSET 2                        /* LFOs on each: n, n + NLFO (LFO 2) */
 #define NLFOS (NLFO * NLFOSET)
 #define LFO_OF(n) ((n) % NLFO)           /* which one of them: all, a track, a drum */
 typedef struct { uint8_t shape, rate, tgt; int8_t dep; } lfo_t;   /* tgt LT_*; dep -100..100 */
@@ -170,9 +211,19 @@ typedef struct {                         /* the DELAY and REVERB pages (song-wid
     uint8_t dfb, dtone;                  /* the delay: feedback 0..95 %, tone 0..100 (50 middle) */
     uint8_t vdec, vtone;                 /* the reverb: decay 0 AUTO (with its amount) or 1..100, tone 0..100 */
     uint8_t damt;                        /* the delay: how much of the sends reaches it, 0..100 */
+    uint8_t vsend;                        /* the reverb: how much of the sends reaches it, 0..100 */
 } space_t;
 #define DFB_MAX 95
-static const space_t SPACE_DEF = {55, 50, 0, 50, 100};            /* as the effects sounded before they had pages */
+typedef struct {                         /* the COMPRESSOR page (song-wide; the COMP knob is mix.comp). All 0: as it comes */
+    int8_t atk, rel;                     /* knob positions from COMP_ATK_DEF, COMP_REL_DEF */
+    int8_t gain;                         /* dB after it: -35..35 */
+} comp_t;
+#define COMP_ATK_DEF 30                  /* 1 ms a dB */
+#define COMP_REL_DEF 30                  /* 8 ms a dB */
+/* the knobs as the MSCL's, 1..100: attack 0.15 ms .. 0.1 s a dB, release 0.6 ms .. 4 s a dB */
+static inline float comp_atk_ms(int v) { return 0.15f * pl_exp2f((float)(v - 1) * (9.381f / 99.0f)); }
+static inline float comp_rel_ms(int v) { return 0.6f * pl_exp2f((float)(v - 1) * (12.703f / 99.0f)); }
+static const space_t SPACE_DEF = {55, 50, 0, 50, 100, 100};            /* as the effects sounded before they had pages */
 static inline float verb_rt(int dec, int space)   /* ROOM 0.3 .. 6 s, SPACE 2 .. 25 s */
 {
     return (space ? 2.0f : 0.3f) * pl_exp2f((space ? 3.6438562f : 4.3219281f) * (float)(dec - 1) / 99.0f);
@@ -211,17 +262,19 @@ typedef struct {
     float fxamt[NFX];                    /* crank positions 0..1 (TAPE: up to fx_amt_max) */
     mix_t mix;
     space_t space;
+    comp_t comp;
     /* 1.1: every pattern has its own kit; kown[n]: pattern n has one (else it takes the kit in use
      * the first time it plays or is shown) */
     shape_t shape[SLOTS][NTRK][4];
     sound_t kit[SLOTS][NTRK][4];
     uint8_t kown[SLOTS];
-    lfo_t lfo[NLFOS];                    /* 1.5: the LFOs (song-wide) */
+    lfo_t lfo[SLOTS][NLFOS];             /* 1.5: the LFOs; every pattern its own */
     pmix_t mx[SLOTS];                    /* every pattern its own mix */
 } song_t;
 
 /* the mix of the pattern in use */
 #define MX (S.mx[Q.cur_slot])
+#define CUR_LFO (S.lfo[Q.cur_slot])
 
 /* the kit of the pattern in use */
 #define KIT(ch, snd) (S.kit[Q.cur_slot][(ch)][(snd)])
@@ -263,6 +316,7 @@ typedef struct {
     int song_pos;                        /* the playing row, 1-based (not started: the row before the next) */
     int run_from;
     uint32_t tick_count;
+    uint32_t pat_tick;                   /* when the pattern playing last started from the top (pattern_bars) */
     uint32_t next_sample;
     float frac;
     uint32_t look;                       /* samples ahead */
@@ -346,6 +400,7 @@ int fx_bend(int k, float delta);         /* move an effect's macro; 1 = a list v
 uint16_t fx_engine_mask(uint16_t bits);
 
 /* steps */
+int pattern_bars(const pattern_t *p);    /* the bars its longest track takes to come round; 1 unless one is past 16 steps */
 step_t step_default(int ch);
 void step_place(int idx);                /* a note from CH[cur].last */
 #define NSUBS 21                         /* ALL, then every pattern of 2, 3 and 4 passes that is not a shorter one */
@@ -398,6 +453,13 @@ static inline int lab_synth(const float *p) { return p[0] > 2.5f && p[0] < 3.5f;
 static inline int lab_engine(const float *p) { return p[0] > 3.5f && p[0] < 4.5f; }   /* an engine voice (pl_hort.h) */
 static inline int lab_lxr(const float *p) { return p[0] > 5.5f; }       /* an LXR voice (pl_lxr.h) */
 static inline int lab_model(const float *p) { return pl_clampi((int)(p[1] + 0.5f), 0, HORT_NMODEL - 1); }
+/* Plaits' CHORD, STRMCH and CHIP: which of its eleven chords HARM (p[4]) picks (chord_bank.cc's order), -1 for any
+ * other sound. The one rule for the name shown, the notes rolled and evolved, and what sounds (pl_plaits.cpp) */
+static inline int lab_chord(const float *p)
+{
+    const int e = lab_engine(p) ? lab_model(p) - HORT_PLAITS : -1;
+    return e == 6 || e == 22 || e == 23 ? pl_clampi((int)(p[4] * (11.22f / 127.0f)), 0, 10) : -1;
+}
 /* its steps are notes (a synth, the ACID engine): dice and humanize leave their pitch alone */
 /* what VOICE (knob 1) shows: 0 sine, 1 tri, 2 saw, 3 synth, the engines' categories (HCAT_*), last LXR */
 static inline int lab_voice(const float *p)
@@ -474,7 +536,7 @@ void undo_reset(void);
 /* patterns, song */
 int pattern_has_notes(int slot);
 void pattern_clear(int slot);
-void pattern_copy(int dst, int src);
+void pattern_copy(int dst, int src);    /* (its pages are shared until one is edited) */
 void track_clear(int slot, int ch);
 void song_new(void);                     /* an empty song: demo pattern in 1 */
 void song_mutes(int row);                /* the row's mutes to the tracks */
@@ -493,9 +555,12 @@ int lfo_tgt_ok(int n, int t);            /* LFO n may aim at t (a track's own: w
 int lk_get(int slot, int lane, int step, int tgt);   /* a step's lock on tgt, 0: none */
 int lk_set(int slot, int lane, int step, int tgt, int val);   /* 0 removes; -1: no room */
 int lk_any(int slot, int lane, int step);
+int lk_at(int slot, int i);             /* lock i's LK_AT, 0 free */
+void lk_put(int slot, int i, int at);
 void lk_clear_step(int slot, int lane, int step);
 void lk_clear_lane(int slot, int lane);
 void lk_move(int slot, int from, int to, int step);
+void lk_double(int slot, int lane, int n);   /* the locks of steps 0..n-1 again at n */
 void lk_gc(int slot);                        /* locks of steps with no note go */
 int lk_sound(int slot, int lane, int step);  /* a step's sound lock: its place in the preset list, -1 none */
 int lk_set_sound(int slot, int lane, int step, int idx);   /* idx -1: its own sound again */

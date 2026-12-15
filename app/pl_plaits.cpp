@@ -251,6 +251,15 @@ void plts_trigger(int n, int m, const int16_t *k, int nt, int vel)
     c.note = (float)(d->base + k[0] + nt);
     c.dec = (float)k[1] * (1.0f / 127.0f);
     c.harm = (float)k[2] * (1.0f / 127.0f);
+    if (m == 6 || m == 22 || m == 23) {                 /* a chord's HARM: Plaits holds on to its last chord within 0.075 of
+                                                         * a step's edge; kept clear of it, so the one named is the one heard */
+        const float x = c.harm * 11.22f;                /* (pl_app.h lab_chord) */
+        const int i = (int)x;
+        if (i <= 10) {
+            const float f = x - (float)i;
+            c.harm = ((float)i + (i && f < 0.08f ? 0.08f : i < 10 && f > 0.92f ? 0.92f : f)) * (1.0f / 11.22f);
+        }
+    }
     c.timbre = (float)k[3] * (1.0f / 127.0f);
     c.morph = d->flags & SELF ? c.dec : (float)k[4] * (1.0f / 127.0f);
     c.aux = d->flags & SIXOP ? 0.0f : (float)k[5] * (1.0f / 127.0f);

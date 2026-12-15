@@ -6,6 +6,7 @@
  * Threading: eng_render runs in the audio interrupt; everything else is called from the main loop. */
 #ifndef PL_ENGINE_H
 #define PL_ENGINE_H
+#include "pl_math.h"
 #include <stdint.h>
 
 #define ENG_NTRK 4                     /* K S H P: the kits' layout */
@@ -42,10 +43,10 @@ typedef struct {
     uint8_t bank;               /* the pattern whose kit plays it */
     uint8_t smk[ENG_NMOD];      /* 2.2: LFOs on the sound's values: EM_* codes */
     int8_t smv[ENG_NMOD];       /* their amounts, -100..100 */
-    uint8_t lk;                 /* the step's parameter locks (pl_app.h LK_AT), 0 none */
+    uint8_t glen;               /* the step's trigger length 1..12: how long a sustaining note is held */
+    uint16_t lk;                /* the step's parameter locks (pl_app.h LK_AT), 0 none */
     int8_t ds, vs;              /* this note's offsets on its lane's delay and reverb sends, percent */
     int16_t sref;               /* a sound lock: that preset instead of the kit's, -1 none */
-    uint8_t glen;               /* the step's trigger length 1..12: how long a sustaining note is held */
     float vol, pitch, decmul, modamt, modrate, pan, xfm, tone, mamt;
 } eng_event_t;
 
@@ -75,7 +76,8 @@ void eng_trigger(int ch, int snd, uint32_t when, float vol, float pitch, float d
 /* where the kits live: sound (bank, ch, snd) is at base + ((bank * 4 + ch) * 4 + snd) * stride, its 18 values
  * at offset with its ENG_NX bytes after them; read when a note fires (NULL: the factory kit) */
 void eng_set_kit_source(const void *base, int stride, int offset);
-/* the parameter locks: n {at, tgt, val} bytes per pattern, stride bytes apart; targets lo..hi-1 are the sound's
+/* the parameter locks: n {at, tgt, val} bytes per pattern, stride bytes apart, then two more bits of each
+ * one's at (four locks a byte); targets lo..hi-1 are the sound's
  * values (EM_* = tgt - lo + 1). sound: a preset's ENG_NPARAM values, for a sound lock */
 void eng_set_lock_source(const void *first, int stride, int n, int lo, int hi, int lo2,
                          void (*sound)(int idx, float *p, uint8_t *x));   /* lo2..: the EM_VCUT.. targets */
@@ -100,10 +102,27 @@ void eng_set_capture(int on);
 void eng_set_fx_values(float crush01, float tape_sec, int rev_16ths, float fuzz01, float echo_16ths,
                        float spew_fb01, float ring_hz, int sweep_16ths, uint32_t anchor, float samples_per_16th);
 void eng_set_mix(float vol_gain, float comp01, float drive01, float verb01);
+/* the compressor, after the WMD MSCL (how much: eng_set_mix's comp01, the one COMP knob). atk, rel: ms a dB;
+ * gain: dB after it. Stereo-linked RMS, soft knee, and a peak limiter at 0 dB behind the gain */
+void eng_set_comp(float atk, float rel, float gain_db);
+/* what the COMP knob (amt 0..1) does, all at once: the threshold (RMS, dB of full scale; the MSCL's THLD on HIGH),
+ * the ratio from 1.25:1 to infinite (as a slope, 1 - 1/ratio: 0.2 .. 1) and the make-up */
+static inline float comp_threshold(float amt) { return 5.0f - 22.0f * amt; }
+static inline float comp_slope(float amt) { return 0.2f + (amt > 0.0f ? 0.8f * pl_exp2f(0.5f * pl_log2f(amt)) : 0.0f); }
+static inline float comp_makeup(float amt) { return (4.0f + 22.0f * amt) * comp_slope(amt) * (0.3f + 0.19f * amt); }
+#define COMP_KNEE 10.0f                          /* dB: Over Easy */
+static inline float comp_gr_db(float in_db, float thr, float slope)   /* what it takes off */
+{
+    const float over = in_db - thr, h = COMP_KNEE * 0.5f;
+    if (over <= -h) return 0.0f;
+    if (over >= h) return over * slope;
+    return slope * (over + h) * (over + h) / (2.0f * COMP_KNEE);
+}
 void eng_set_track(int ch, float gain, float pan, float drive01, float send01);   /* the track mixer: level as a
                                                    gain, pan -1..1, its own drive, its reverb send */
 void eng_set_delay_send(int ch, float send01);   /* a track's send into the echo (the punch-in's, at its time) */
 void eng_set_echo_level(float g01);               /* what the tracks send into the echo: 0..1 */
+void eng_set_verb_level(float g01);               /* what the tracks send into the reverb: 0..1 */
 void eng_set_space(float dly_fb, float dly_lp, float dly_hp, float verb_rt, float verb_tone, float verb_hp);   /* the echo's feedback and loop
                                                    low-pass, the reverb's RT60 (0: with its amount) and what is added to its damping */
 void eng_track_peaks(float *p);                    /* ENG_NCH peaks since the last call (after level and pan) */
@@ -117,7 +136,7 @@ int eng_sync_out(void);                            /* 1: the left channel carrie
 void eng_set_sync_out(int on);                     /* left: sync pulses, right: drums mono */
 void sync_apply(void);   /* SET.sync + headphones -> the engine's sync output */
 
-typedef struct { float out, gr, heat, verb, load_peak, load_avg; int over; float core[2]; } eng_meter_t;   /* core: each one's own share of the time */
+typedef struct { float out, gr, heat, verb, load_peak, load_avg; int over; float core[2]; float cin; } eng_meter_t;   /* cin: the compressor's ears, mean square */   /* core: each one's own share of the time; cin: what the compressor hears (RMS) */
 void eng_meter(eng_meter_t *m);                    /* load since the last call (and the levels, kept) */
 void eng_meter_levels(eng_meter_t *m);             /* peak levels since the last call (each frame) */
 void eng_note_load(float busy_fraction);           /* the platform reports how long a render took */

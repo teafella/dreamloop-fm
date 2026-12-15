@@ -20,9 +20,9 @@ static void demo_pattern(void)
 {
     static const uint8_t K[4] = {0, 4, 8, 12}, SN[2] = {4, 12}, H[4] = {2, 6, 10, 14};
     int i;
-    for (i = 0; i < 4; i++) S.pat[0].t[0].s[K[i]] = step_default(0);
-    for (i = 0; i < 2; i++) S.pat[0].t[1].s[SN[i]] = step_default(1);
-    for (i = 0; i < 4; i++) S.pat[0].t[2].s[H[i]] = step_default(2);
+    for (i = 0; i < 4; i++) S.pat[0].t[0].s0[K[i]] = step_default(0);
+    for (i = 0; i < 2; i++) S.pat[0].t[1].s0[SN[i]] = step_default(1);
+    for (i = 0; i < 4; i++) S.pat[0].t[2].s0[H[i]] = step_default(2);
 }
 
 /* Sync: 0 off, 1 the pulse (Pocket Operator, Volca), only while headphones are plugged in (the left jack channel

@@ -336,7 +336,7 @@ void plat_set_screen_safe(int safe)
 
 void plat_set_palette(int idx, int invert)
 {
-    idx = idx < 0 || idx > 5 ? 0 : idx;
+    idx = idx < 0 || idx >= PL_NPAL ? 0 : idx;
     pal_ink = PL_PALETTES[idx][invert ? 1 : 0];
     pal_paper = PL_PALETTES[idx][invert ? 0 : 1];
     lcd_full = 1;

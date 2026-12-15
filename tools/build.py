@@ -54,6 +54,7 @@ MEASURE = False                      # --ble --measure: link with room to spare,
 CORE2 = True                         # part of the audio on the second core (--one-core: off)
 # the app's units, -Oz (the app slot is nearly full) except the audio's (OS_UNITS: -Os), or FAST_UNITS
 APP_UNITS = ["pl_engine.c", "pl_hort.c", "pl_plaits.cpp", "pl_lxr.c", "pl_gfx.c", "pl_data.c", "pl_rand.c", "pl_seq.c", "pl_lab.c", "pl_undo.c",
+             "pl_pages.c",
              "pl_store.c", "pl_ui.c", "pl_draw.c", "pl_splash.c", "pl_grid.c", "pl_sync.c", "pl_main.c"]
 OS_UNITS = {"pl_engine.c", "pl_hort.c", "pl_plaits.cpp", "pl_lxr.c"}   # the audio: -Os (all -Oz costs ~60% more DSP load)
 FAST_UNITS = set()                    # units compiled -O2, for flash space left over (watch the DSP load)

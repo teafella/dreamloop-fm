@@ -5,10 +5,11 @@
 #include "pl_app.h"
 
 /* pages, in the order OCT- / OCT+ walk them */
-enum { PG_STEP, PG_TRACK, PG_PITCH, PG_FILTER, PG_ADSR, PG_FILTER2, PG_ENV2, PG_SYNTH, PG_RANDOM, PG_FX, PG_DELAY, PG_VERB, PG_MIX, PG_PATTERN, PG_SONG,
+enum { PG_STEP, PG_TRACK, PG_PITCH, PG_FILTER, PG_ADSR, PG_FILTER2, PG_ENV2, PG_SYNTH, PG_RANDOM, PG_FX, PG_DELAY, PG_VERB, PG_COMP, PG_MIX, PG_PATTERN, PG_SONG,
        PG_LIB, PG_SETUP, PG_LFO, PG_LFO2, PG_SCOPE, NPAGES };   /* (PG_TRACK: the TRACKS overview, HOME again from STEP) */
-#define IS_FX_PAGE(p) ((p) >= PG_FX && (p) <= PG_VERB)   /* FX, again: DELAY, REVERB */
-#define IS_SEL_PAGE(p) ((p) == PG_MIX || (p) == PG_DELAY || (p) == PG_VERB)   /* B S M D picks, again: the master */
+#define IS_FX_PAGE(p) ((p) >= PG_FX && (p) <= PG_COMP)   /* FX, again: DELAY, REVERB, COMPRESSOR */
+#define IS_MFX(p) ((p) >= PG_DELAY && (p) <= PG_COMP)    /* a master effect's own page: no tracks on it */
+#define IS_SEL_PAGE(p) ((p) == PG_MIX)     /* B S M D picks, again: the sum */
 #define IS_ENV_PAGE(p) ((p) >= PG_FILTER && (p) <= PG_ENV2)
 
 /* the black keys, left to right: tracks K S H P, sounds 1..4, MUTE, CLEAR, UNDO */
@@ -25,7 +26,7 @@ int ui_lock_slot(int k, char *label, char *value, float *frac, int *bipolar, int
 enum { SV_SPECTRUM, SV_GONIO, NSCOPEVIEWS };
 int ui_scope_view(void);                 /* GLO's third page: what it draws */
 int ui_mix_sel(void);                    /* MIX, DELAY, REVERB: 0 the sum, 1..4 B S M D, 5..8 the drum */
-int ui_lfo_set(void);                    /* LFO: which of the four on each, 0..3 */
+int ui_lfo_set(void);                    /* LFO: which of the two on each, 0 or 1 */
 int ui_lfo_sel(void);                    /* LFO: the one the knobs set, 0 all tracks, 1..4 K S H P */
 int ui_lfo_pick(void);                   /* LFO: the one picked with K S H P (0: none, all tracks) */                   /* TRACKS: the track whose pad is held, -1 none */
 
@@ -36,7 +37,10 @@ enum { BG_NONE, BG_AUTO, BG_LIBRARY, BG_USER };   /* U.bg */
 typedef struct {
     int page;
     int sub;                             /* SYNTH: column 0..4 */
-    int cursor;                          /* step 0..15 under the knobs */
+    int cursor;                          /* step 0..15 under the knobs, on the page shown */
+    int view;                            /* the page of steps shown, for a track over 16 (ui_page) */
+    float comp_in, comp_gr;              /* ... what it hears and takes off now, dB */
+    uint8_t comp_hist[47];               /* ... and lately, the reduction, quarter dB */
     uint16_t held_steps;                 /* white keys held on a step page */
     uint32_t steps_t;                    /* since when (the first of them) */
     uint16_t step_had[1];
@@ -93,6 +97,8 @@ typedef struct {
 extern ui_t U;
 
 void ui_init(void);
+int ui_page(int lane);                    /* the page of steps shown for that lane, 0.. */
+static inline int ui_base(int lane) { return ui_page(lane) * STEPS; }   /* ... its first step */
 void ui_frame(const pl_input_t *in);
 enum { NAV_EMPTY = -1, NAV_TEMPO = -2, NAV_HELP = -3 };
 extern const int8_t NAV_SLOT[16];         /* the page map: a page, the tempo, the help, or nothing */

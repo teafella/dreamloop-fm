@@ -1,0 +1,8 @@
+wait 4600
+sharecheck
+mergecheck
+maskcheck
+sharefuzz 3000 0 0
+sharefuzz 3000 1 0
+sharefuzz 3000 0 1
+sharefuzz 3000 1 1

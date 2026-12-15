@@ -1,0 +1,49 @@
+# tracks over 16 steps: TRACKS, OCT+ doubles, the knob extends, OCT pages the steps, locks past 16, save and load
+wait 4600
+long
+keep 0
+tap HOME
+wait 1200
+tap HOME
+wait 1200
+tap S
+wait 300
+tap K
+wait 300
+echo == OCT+ doubles the kick
+tap OCT+
+wait 500
+tap OCT+
+wait 500
+long
+shot tracks64
+echo == a knob extends: new steps empty
+turn K1 40
+wait 500
+long
+echo == back to STEP, page 3, add and lock a step
+tap HOME
+wait 1200
+tap OCT+
+wait 300
+tap OCT+
+wait 300
+tap w2
+wait 600
+down w1
+wait 600
+turn ALGO -2
+wait 300
+up w1
+wait 500
+long
+locksat
+shot step_p3
+trip
+long
+tap PLAY
+wait 9000
+long
+shot playing
+tap PLAY
+wait 500

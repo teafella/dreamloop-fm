@@ -4,6 +4,15 @@ Newest first.
 
 ## Next
 
+- **LFOs per pattern, two on each:** every pattern keeps its own LFO settings (copying a pattern takes them along).
+  LFO 3 and 4 are gone, to make room; a song that used them plays without them. Older songs give every pattern the
+  LFOs they had.
+- **ACID's ENVMD goes below 0** too, so its envelope can pull every filter type down, the vowels included.
+- **Compressor page** (FX again, after Reverb), modelled on the WMD MSCL: one COMP knob (also on MIX) for threshold,
+  ratio and make-up, plus attack, release and gain, a stereo true-peak limiter, its curve and a gain reduction history. It
+  replaces the old glue-and-punch compressor, so a song with COMP up sounds somewhat different; It now comes last,
+  after the punch-ins, delay and reverb. With COMP off nothing changes.
+- **DELAY and REVERB** show only the master effect's knobs; a track's sends are on MIX.
 - **No more pops when a note restarts a ringing voice** (Plaits engines, SKIN, a sliding ACID): the voice goes on
   through the same filter and from the same level, instead of an emptied filter and an envelope from zero.
 - Sync MIDI IN follows **Song Position**: a start or continue from another point plays from there (song row, each
@@ -46,9 +55,6 @@ Newest first.
   10 to 900 ms. Older songs keep their time; older firmware reads a newer song's ECHO time wrong.
 - DELAY and REVERB Tone is a DJ filter in the feedback: the middle sounds as before, left of it darkens (LP), right
   of it opens up and cuts the lows (HP), more with each repeat.
-- **Four LFOs on every track and drum** (was two): the LFO key steps LFO 1, 2, 3, 4; each page is the same set
-  of tabs (all tracks, B, S, M, D and D's four drums) and every LFO has its own target, shape, rate and depth. They
-  add up. Songs with LFO 3 or 4 need this version (older firmware plays the rest of the song).
 - **From upstream PlayLoop FM (merged):** MELODY is now an IDM piece (pedal bass, slow pad, odd-length arps, a sad
   line) and DRONE has long forms; picking a pattern on PATTERNS or the Launchpad ends song mode (playing: it follows
   at the bar; stopped: PLAY plays it); a save while playing waits for the gap after a render for each flash write (no

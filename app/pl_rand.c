@@ -441,10 +441,11 @@ static void drum_gates(int t)
     const int role = lab_role(&KIT(t, 0));
     int s;
     if (role < 0 || role > ROLE_PERC) return;
-    for (s = 0; s < STEPS; s++) if (tr->s[s].len > 6) tr->s[s].len = 6;
+    for (s = 0; s < STEPS; s++) if (tr->s0[s].len > 6) tr->s0[s].len = 6;
 }
 
 static int syn_voff;                             /* the part's place in the mix: basses under the kick, bells up */
+static int gen_page;                             /* a long track: the page being made */
 static void syn_put(track_t *tr, int s, int pit, int vol, int acc)
 {
     step_t x = step_default(0);
@@ -452,7 +453,7 @@ static void syn_put(track_t *tr, int s, int pit, int vol, int acc)
     x.vol = (int8_t)pl_clampi(vol + syn_voff, 1, 8);
     x.bnd = (int8_t)(acc ? rnd(6, 8) : rnd(2, 4));  /* a synth's bend: how far the note opens the filter */
     x.bln = (int8_t)(acc ? rnd(5, 6) : rnd(5, 7));
-    tr->s[s] = x;
+    tr->s0[s] = x;
 }
 
 static const char *const STAB_RH[] = {
@@ -467,21 +468,22 @@ static void syn_line(track_t *tr, int t, const srecipe_t *r)
 {
     const track_t *kick = &S.pat[Q.cur_slot].t[TRK_PERC];
     int sc = r->scale, s, len = STEPS, dens = SET.rnd_density, o = r->oct, k;
-    for (s = 0; s < STEPS; s++) tr->s[s].on = 0;
+    for (s = 0; s < STEPS; s++) tr->s0[s].on = 0;
     syn_voff = r->role == R_OFFBASS || r->role == R_KICKBASS || r->role == R_REESE || r->role == R_ACID ? -1
              : pl_streq(r->preset, "chip") || pl_streq(r->preset, "e.piano") || pl_streq(r->preset, "bell") ? 1 : 0;
     switch (r->role) {
     case R_OFFBASS: {                                 /* the house bass: the off-beats, an answer before the 1 */
         int lift = 2 + 4 * rnd(1, 3);
         for (s = 2; s < STEPS; s += 4) syn_put(tr, s, o, s == 14 ? 7 : 6, s == lift);
-        tr->s[lift].pit = (int8_t)(o + (rnd(0, 2) ? 12 : deg(sc, rnd(0, 1) ? 4 : 6)));
+        tr->s0[lift].pit = (int8_t)(o + (rnd(0, 2) ? 12 : deg(sc, rnd(0, 1) ? 4 : 6)));
         if (rnd(0, 1)) syn_put(tr, 15, o + deg(sc, rnd(0, 1) ? -1 : 2), 5, 0);
         if (dens >= 5 && rnd(0, 1)) syn_put(tr, 7, o, 4, 0);
         break;
     }
     case R_KICKBASS: {                                /* locked to the kick; it moves at the end of the bar */
         int any = 0, last = -1;
-        for (s = 0; s < STEPS; s++) if (kick->s[s].on && s < (kick->len ? kick->len : STEPS)) {
+        for (s = 0; s < STEPS; s++) if (trk_step(kick, gen_page % trk_npages(kick) * STEPS + s)->on &&
+                                       s < trk_len(kick) - gen_page % trk_npages(kick) * STEPS) {
             syn_put(tr, s, o, s == 0 ? 7 : 6, s == 0);
             any = 1; last = s;
         }
@@ -492,7 +494,7 @@ static void syn_line(track_t *tr, int t, const srecipe_t *r)
             syn_put(tr, s, o + (k == 0 ? deg(sc, 4) : k == 1 ? deg(sc, 6) - 12 : 12), 6, 1);
             if (rnd(0, 1) && s + 2 < STEPS) syn_put(tr, s + 2 + rnd(0, 15 - s - 2), o + deg(sc, rnd(0, 1) ? 2 : 3), 5, 0);
         }
-        if (dens >= 6) for (s = 1; s < STEPS; s += 2) if (!tr->s[s].on && !tr->s[s - 1].on && rnd(0, 5) == 0) syn_put(tr, s, o, 4, 0);
+        if (dens >= 6) for (s = 1; s < STEPS; s += 2) if (!tr->s0[s].on && !tr->s0[s - 1].on && rnd(0, 5) == 0) syn_put(tr, s, o, 4, 0);
         break;
     }
     case R_ACID: {                                    /* sixteenths, accents and octave jumps, the 1 always */
@@ -506,7 +508,7 @@ static void syn_line(track_t *tr, int t, const srecipe_t *r)
                 syn_put(tr, s, o + nn, rnd(0, 2) == 0 ? 8 : 5, rnd(0, 3) == 0);
             }
         }
-        tr->s[0].pit = (int8_t)o;
+        tr->s0[0].pit = (int8_t)o;
         break;
     }
     case R_STAB: case R_SKANK: {                      /* a chord tone on a rhythm; the last one moves */
@@ -520,7 +522,7 @@ static void syn_line(track_t *tr, int t, const srecipe_t *r)
             syn_put(tr, s, o + (moves && s >= 8 ? b : a), 6, s == 0 || rnd(0, 3) == 0);
             lastn = s;
         }
-        if (lastn >= 12 && rnd(0, 2) == 0) tr->s[lastn].pit = (int8_t)(o + c);
+        if (lastn >= 12 && rnd(0, 2) == 0) tr->s0[lastn].pit = (int8_t)(o + c);
         break;
     }
     case R_LEAD: {                                    /* a motif, called and answered */
@@ -533,8 +535,8 @@ static void syn_line(track_t *tr, int t, const srecipe_t *r)
             d = pl_clampi(d, -2, 7);
             n++;
         }
-        for (s = 8; s < STEPS; s++) tr->s[s] = tr->s[s - 8];      /* the answer: the same, its last note home */
-        for (s = STEPS - 1; s >= 8; s--) if (tr->s[s].on) { tr->s[s].pit = (int8_t)(o + (rnd(0, 1) ? 0 : deg(sc, 4))); break; }
+        for (s = 8; s < STEPS; s++) tr->s0[s] = tr->s0[s - 8];      /* the answer: the same, its last note home */
+        for (s = STEPS - 1; s >= 8; s--) if (tr->s0[s].on) { tr->s0[s].pit = (int8_t)(o + (rnd(0, 1) ? 0 : deg(sc, 4))); break; }
         if (first < 0) syn_put(tr, 0, o, 7, 1);
         break;
     }
@@ -548,7 +550,7 @@ static void syn_line(track_t *tr, int t, const srecipe_t *r)
             int i = up ? k % nt : (k / (nt - 1)) % 2 ? nt - 1 - k % (nt - 1) : k % (nt - 1);
             if (s && rndf() < 0.15f) continue;
             syn_put(tr, s, o + tones[i], s == 0 ? 7 : 5, s == 0);
-            if (pl_streq(r->preset, "chip") && rndf() < 0.1f) tr->s[s].rat = 2;
+            if (pl_streq(r->preset, "chip") && rndf() < 0.1f) tr->s0[s].rat = 2;
         }
         break;
     }
@@ -581,10 +583,10 @@ static void syn_line(track_t *tr, int t, const srecipe_t *r)
     tr->len = (uint8_t)len;
     {   /* the gates: each note rings into the gap to the next */
         int hit[STEPS], nh = 0, h;
-        for (s = 0; s < len; s++) if (tr->s[s].on) hit[nh++] = s;
+        for (s = 0; s < len; s++) if (tr->s0[s].on) hit[nh++] = s;
         for (h = 0; h < nh; h++) {
             int gap = h < nh - 1 ? hit[h + 1] - hit[h] : hit[0] + len - hit[h];
-            tr->s[hit[h]].len = fit_gate(KIT(t, 0).p, gap, r->legato);
+            tr->s0[hit[h]].len = fit_gate(KIT(t, 0).p, gap, r->legato);
         }
     }
 }
@@ -734,7 +736,7 @@ static void tput(track_t *tr, int t, int s, int pit, int vol, int pan)
     x.bnd = (int8_t)rnd(1, 3);                       /* soft: the filter opens only a little */
     x.bln = (int8_t)rnd(5, 7);
     x.pan = (int8_t)pan;
-    tr->s[s] = x;
+    tr->s0[s] = x;
 }
 
 static int together(const step_t *a, const step_t *b)   /* is there a pass on which both sound? */
@@ -747,18 +749,18 @@ static int together(const step_t *a, const step_t *b)   /* is there a pass on wh
 static void t_gates(track_t *tr, int t, float legato)
 {
     int hit[STEPS], nh = 0, h, s, len = tr->len ? tr->len : STEPS, div = trk_div(tr);
-    for (s = 0; s < len; s++) if (tr->s[s].on) hit[nh++] = s;
+    for (s = 0; s < len; s++) if (tr->s0[s].on) hit[nh++] = s;
     for (h = 0; h < nh; h++) {                       /* the next note heard after it (a loop's own notes: in that loop) */
-        const step_t *a = &tr->s[hit[h]];
+        const step_t *a = &tr->s0[hit[h]];
         int gap = len, j;
         for (j = 1; j <= nh; j++) {
-            const step_t *b = &tr->s[hit[(h + j) % nh]];
+            const step_t *b = &tr->s0[hit[(h + j) % nh]];
             if (!together(a, b)) continue;
             gap = ((hit[(h + j) % nh] - hit[h]) % len + len) % len;
             if (!gap) gap = len;
             break;
         }
-        tr->s[hit[h]].len = fit_gate(KIT(t, 0).p, gap * div, legato);
+        tr->s0[hit[h]].len = fit_gate(KIT(t, 0).p, gap * div, legato);
     }
 }
 
@@ -809,8 +811,8 @@ static int mel_pick(int lo, int hi, float tg, int prev, int prev2, int a, int b,
 static void mput(track_t *tr, int t, int s, int d, int vol, int met, int mph, int lift)
 {
     tput(tr, t, s, deg(t_sc, d) + lift, vol, 1);
-    tr->s[s].met = (int8_t)met; tr->s[s].mph = (int8_t)mph;
-    tr->s[s].bnd = (int8_t)(vol >= 7 ? 4 : 2);
+    tr->s0[s].met = (int8_t)met; tr->s0[s].mph = (int8_t)mph;
+    tr->s0[s].bnd = (int8_t)(vol >= 7 ? 4 : 2);
 }
 
 static void t_melody(track_t *tr, int t)
@@ -826,9 +828,9 @@ static void t_melody(track_t *tr, int t)
         for (s = 0; s < STEPS; s++) if (br[s] == '1') {
             int d = s == 0 ? 0 : BX[rnd(0, 5)];
             tput(tr, t, s, d == -2 ? deg(sc, 6) - 12 : d, s % 4 == 0 ? 6 : 5, 0);
-            tr->s[s].bnd = (int8_t)rnd(2, 6);
-            if (s && rnd(0, 15) == 0) tr->s[s].rat = 2;
-            if (s && rnd(0, 5) == 0) { tr->s[s].met = 2; tr->s[s].mph = (int8_t)rnd(0, 1); }
+            tr->s0[s].bnd = (int8_t)rnd(2, 6);
+            if (s && rnd(0, 15) == 0) tr->s0[s].rat = 2;
+            if (s && rnd(0, 5) == 0) { tr->s0[s].met = 2; tr->s0[s].mph = (int8_t)rnd(0, 1); }
         }
         t_gates(tr, t, 0.9f);
         break;
@@ -838,7 +840,7 @@ static void t_melody(track_t *tr, int t)
         tr->div = 4;
         for (b = 0; b < 4; b++) { d = ctone(sc, c[b], d, 0); tput(tr, t, b * 4, deg(sc, d), 5, -1); }
         t_gates(tr, t, 2.0f);
-        for (b = 0; b < 4; b++) tr->s[b * 4].len = 12;
+        for (b = 0; b < 4; b++) tr->s0[b * 4].len = 12;
         break;
     }
     case 2: {                                        /* the arp, in eighths: the mode's colours, an odd length */
@@ -866,10 +868,10 @@ static void t_melody(track_t *tr, int t)
         for (s = 0; s < len; s++) {
             if (s && rnd(0, 3) == 0) continue;       /* gaps: room to breathe */
             tput(tr, t, s, deg(sc, cell[s]) + lift + (shape == 2 && s % 2 == 0 && rnd(0, 1) ? -12 : 0), s == 0 ? 7 : (s % 4 == 0 ? 6 : 5), (s % 2) ? 2 : -2);
-            tr->s[s].bnd = (int8_t)rnd(2, 5);
-            if (rnd(0, 19) == 0) tr->s[s].rat = 2;
-            if (rnd(0, 6) == 0) tr->s[s].prob = 75;
-            if (s && tr->s[s].pit <= 19 && rnd(0, 7) == 0) { tr->s[s].pit = (int8_t)(tr->s[s].pit + 12); tr->s[s].met = 2; tr->s[s].mph = 1; }
+            tr->s0[s].bnd = (int8_t)rnd(2, 5);
+            if (rnd(0, 19) == 0) tr->s0[s].rat = 2;
+            if (rnd(0, 6) == 0) tr->s0[s].prob = 75;
+            if (s && tr->s0[s].pit <= 19 && rnd(0, 7) == 0) { tr->s0[s].pit = (int8_t)(tr->s0[s].pit + 12); tr->s0[s].met = 2; tr->s0[s].mph = 1; }
         }
         tr->len = (uint8_t)len;
         t_gates(tr, t, 0.8f);
@@ -941,7 +943,7 @@ static void t_minimal(track_t *tr, int t)
 static void dput(track_t *tr, int t, int s, int pit, int vol, int pan, int met, int mph)
 {
     tput(tr, t, s, pit, vol, pan);
-    tr->s[s].met = (int8_t)met; tr->s[s].mph = (int8_t)mph;
+    tr->s0[s].met = (int8_t)met; tr->s0[s].mph = (int8_t)mph;
 }
 
 /* DRONE (2.2): a quarter note a step, lengths 16, 15, 13, 11 (they meet again only after hundreds of bars), and
@@ -970,7 +972,7 @@ static void t_drone(track_t *tr, int t)
         for (k = 0; k < 4; k++) {
             dput(tr, t, at, deg(sc, cl[k]) + 12, 4, 2, 4, k);
             at = (at + rnd(3, 4)) % len;
-            while (tr->s[at].on) at = (at + 1) % len;
+            while (tr->s0[at].on) at = (at + 1) % len;
         }
         break;
     }
@@ -978,15 +980,15 @@ static void t_drone(track_t *tr, int t)
         len = 11;
         for (k = 0; k < 3; k++) {
             int at = rnd(0, len - 1);
-            if (tr->s[at].on) continue;
+            if (tr->s0[at].on) continue;
             dput(tr, t, at, deg(sc, 2 * rnd(0, 3)) + 12, 3, rnd(-3, 3), 4, rnd(0, 3));
-            tr->s[at].prob = 70;
+            tr->s0[at].prob = 70;
         }
         break;
     }
     tr->len = (uint8_t)len;
     t_gates(tr, t, 2.0f);
-    for (s = 0; s < len; s++) if (tr->s[s].on) tr->s[s].len = 12;   /* as long as it goes */
+    for (s = 0; s < len; s++) if (tr->s0[s].on) tr->s0[s].len = 12;   /* as long as it goes */
 }
 
 static int factory_drum(const sound_t *v);
@@ -1006,7 +1008,7 @@ static void t_track(int t)
         S.kown[Q.cur_slot] = 1;
         kit_send_slot(Q.cur_slot);
     }
-    for (s = 0; s < STEPS; s++) tr->s[s].on = 0;
+    for (s = 0; s < STEPS; s++) tr->s0[s].on = 0;
     tr->len = STEPS;
     tr->div = 1;
     switch (tonal()) {
@@ -1093,15 +1095,15 @@ static void sub_roll(int lane, const char *style)
     two[0] = list[rnd(0, n - 1)];
     two[1] = list[rnd(0, n - 1)];
     for (s = 0; s < len; s++) {
-        const step_t *x = &tr->s[s];
+        const step_t *x = &tr->s0[s];
         if (!x->on) continue;
         if (first) { first = 0; continue; }
         if (x->met > 1 || x->prob < 100 || (role == 0 && s % 4 == 0) || (role == 1 && (s == 4 || s == 12))) continue;
         el[ne++] = s;
     }
     for (s = 0; s < ne; s++)
-        if (rnd(1, 100) <= SUBST[k].pct * (4 + SET.rnd_density) / 8) { cond_set(&tr->s[el[s]], two[rnd(0, 1)]); got = 1; }
-    if (!got && ne && role >= 2) cond_set(&tr->s[el[rnd(0, ne - 1)]], two[0]);
+        if (rnd(1, 100) <= SUBST[k].pct * (4 + SET.rnd_density) / 8) { cond_set(&tr->s0[el[s]], two[rnd(0, 1)]); got = 1; }
+    if (!got && ne && role >= 2) cond_set(&tr->s0[el[rnd(0, ne - 1)]], two[0]);
 }
 
 static void roll_drum(int role);
@@ -1122,18 +1124,106 @@ static void roll_synth(int t)
     else syn_sc = r.scale;
     tr->div = 1;
     syn_line(tr, t, &r);
-    if (swing) for (s = 1; s < STEPS; s += 2) if (tr->s[s].on) tr->s[s].dly = (int8_t)swing;
+    if (swing) for (s = 1; s < STEPS; s += 2) if (tr->s0[s].on) tr->s0[s].dly = (int8_t)swing;
 }
 
-void rnd_track(int lane)                 /* a lane, by its role */
+static void gen_one(int lane)            /* a bar (or a shorter figure) on the first page */
 {
-    lk_clear_lane(Q.cur_slot, lane);     /* (new notes: no old locks on them) */
     if (lane >= TRK_PERC) roll_drum(lane - TRK_PERC);
     else if (tonal()) t_track(lane);
     else roll_synth(lane);
-    if (lane < TRK_PERC || lane == TRK_PERC + 3) key_fit(lane);   /* B S M and the tuned perc: in key with the rest */
     if (lane < TRK_PERC) drum_gates(lane);
     sub_roll(lane, lane >= TRK_PERC ? drum_style()->name : style_name(SET.rnd_style % NSTYLES));
+}
+
+/* the answer to a page: a few of its notes changed, nothing out of the key (dropped, repeated, an octave) */
+static void vary_page(step_t *p, int lane)
+{
+    int n = rnd(2, 4), tries = 24;
+    while (n > 0 && tries--) {
+        const int a = rnd(1, STEPS - 1), b = rnd(0, STEPS - 1), kind = rnd(0, 2);
+        if (!p[b].on) continue;
+        if (p[a].on) {
+            if (kind == 0) p[a].on = 0;
+            else if (kind == 1 && lane < TRK_PERC && p[a].pit + 12 <= PIT_HI) p[a].pit = (int8_t)(p[a].pit + 12);
+            else p[a].vol = (int8_t)pl_clampi(p[a].vol + (rnd(0, 1) ? 2 : -2), 1, 8);
+        } else {
+            p[a] = p[b];
+            p[a].vol = (int8_t)pl_maxi(p[b].vol - 2, 1);
+            p[a].len = (int8_t)pl_mini(p[b].len, 4);
+        }
+        n--;
+    }
+}
+
+/* a drum's fill over the last beat, growing louder */
+static void fill_page(step_t *p)
+{
+    int s, from = -1;
+    for (s = 0; s < STEPS; s++) if (p[s].on) from = s;
+    if (from < 0) return;
+    {
+        const step_t x = p[from];
+        for (s = STEPS - 4; s < STEPS; s++) {
+            if (p[s].on) { if (rnd(0, 2) == 0) p[s].rat = 2; }
+            else if (rnd(0, 1)) {
+                p[s] = x;
+                p[s].met = 1; p[s].mph = 0; p[s].prob = 100;
+                p[s].vol = (int8_t)pl_clampi(3 + (s - (STEPS - 4)) * 2, 1, 8);
+            }
+        }
+    }
+}
+
+/* a track over 16 steps: its pages in phrases of four, A A' A B (B: another roll in the same style, key and
+ * chords), a drum's phrase ending in a fill. A figure shorter than a bar just repeats to the end */
+static void fill_long(int lane, int len)
+{
+    track_t *tr = &S.pat[Q.cur_slot].t[lane];
+    const int g = trk_len(tr), pages = (len + STEPS - 1) / STEPS;
+    const uint8_t div = tr->div;
+    step_t a[STEPS], p[STEPS];
+    int k, s;
+    pl_memcpy(a, tr->s0, sizeof a);
+    for (k = 1; k < pages; k++) {
+        if (g < STEPS) {
+            for (s = 0; s < STEPS; s++) p[s] = a[(k * STEPS + s) % g];
+        } else if (k % 4 == 3) {
+            const int all = t_all;
+            gen_page = k;
+            t_all = 1;                            /* (the chords stay) */
+            gen_one(lane);
+            t_all = all;
+            gen_page = 0;
+            pl_memcpy(p, tr->s0, sizeof p);
+            for (s = trk_len(tr); s < STEPS; s++) p[s] = p[s % trk_len(tr)];
+        } else {
+            pl_memcpy(p, a, sizeof p);
+            if (k % 4 == 1) vary_page(p, lane);
+        }
+        if (g == STEPS && lane > TRK_PERC && (k % 4 == 3 || k == pages - 1)) fill_page(p);
+        for (s = 0; s < STEPS && !p[s].on; s++) {}
+        if (s == STEPS) {                         /* nothing came of it: the first page again */
+            pl_memcpy(p, a, sizeof p);
+            for (s = 0; s < STEPS && !p[s].on; s++) {}
+        }
+        if (s < STEPS) (void)trk_page_put(tr, k, p);
+    }
+    if (g < STEPS) for (s = g; s < STEPS; s++) a[s] = a[s % g];
+    pl_memcpy(tr->s0, a, sizeof a);
+    tr->div = div;
+    tr->len = (uint8_t)len;
+}
+
+void rnd_track(int lane)                 /* a lane, by its role; its length stays if it is over a bar */
+{
+    track_t *tr = &S.pat[Q.cur_slot].t[lane];
+    const int len = trk_len(tr);
+    lk_clear_lane(Q.cur_slot, lane);     /* (new notes: no old locks on them) */
+    pl_memset(tr->pg, 0, sizeof tr->pg);
+    gen_one(lane);
+    if (len > STEPS) fill_long(lane, len);
+    if (lane < TRK_PERC || lane == TRK_PERC + 3) key_fit(lane);   /* B S M and the tuned perc: in key with the rest */
 }
 
 static void roll_drum(int i)                    /* i: the role, 0 kick 1 snare 2 hat 3 perc */
@@ -1171,7 +1261,7 @@ static void roll_drum(int i)                    /* i: the role, 0 kick 1 snare 2
         wstr = st->alt[i][rnd(0, na - 1)];
     }
 
-    for (s = 0; s < STEPS; s++) tr->s[s].on = 0;
+    for (s = 0; s < STEPS; s++) tr->s0[s].on = 0;
     s = 1;
     while (s <= len) {
         int w;
@@ -1216,7 +1306,7 @@ static void roll_drum(int i)                    /* i: the role, 0 kick 1 snare 2
             if (st->rat_p > 0.0f && st->rat_on[i] && s > 1 && rndf() < st->rat_p * (i == 0 ? 0.4f : 1.0f))
                 x.rat = st->rat_n[rnd(0, count8(st->rat_n, 4) - 1)];   /* ratchets, never on the one */
             x.on = 1;
-            tr->s[s - 1] = x;
+            tr->s0[s - 1] = x;
             if (st->burst > 0.0f && i >= 1 && (i == 2 || !st->burst_hats_only) && rndf() < st->burst) {
                 int n = rnd(1, 3), up = st->burst_pitch, k;  /* stutter: glitch rises, trap rolls */
                 for (k = 1; k <= n; k++) {
@@ -1226,7 +1316,7 @@ static void roll_drum(int i)                    /* i: the role, 0 kick 1 snare 2
                     b.vol = (int8_t)pl_clampi(x.vol - k, 1, 8);
                     b.pit = (int8_t)pl_clampi(x.pit + k * up, -24, 24);
                     b.dly = 0; b.met = 1; b.mph = 0;
-                    tr->s[s + k - 1] = b;
+                    tr->s0[s + k - 1] = b;
                 }
                 s += n;
             }
@@ -1241,7 +1331,7 @@ static void roll_drum(int i)                    /* i: the role, 0 kick 1 snare 2
             x.vol = (int8_t)pl_clampi(base.vol - (n - 1 - k) + lvl, 2, 8);
             x.len = 2;
             x.on = 1;
-            tr->s[STEPS - n + k] = x;
+            tr->s0[STEPS - n + k] = x;
         }
     }
     /* hard edits: the same holes in every track, the note before each one chopped short */
@@ -1257,10 +1347,10 @@ static void roll_drum(int i)                    /* i: the role, 0 kick 1 snare 2
         }
         for (c = 0; c < ncuts; c++) {
             int a = cut_at[c], b = pl_mini(len, a + cut_len[c] - 1), k;
-            for (k = a; k <= b; k++) tr->s[k - 1].on = 0;
+            for (k = a; k <= b; k++) tr->s0[k - 1].on = 0;
             for (k = a - 1; k >= 1; k--)
-                if (tr->s[k - 1].on) {
-                    step_t *x = &tr->s[k - 1];
+                if (tr->s0[k - 1].on) {
+                    step_t *x = &tr->s0[k - 1];
                     x->len = 1; x->met = 1; x->mph = 0; x->prob = 100;
                     break;
                 }
@@ -1271,9 +1361,9 @@ static void roll_drum(int i)                    /* i: the role, 0 kick 1 snare 2
     if (i == 0 && st->kfit > 0.0f) {
         int hit[STEPS], nh = 0, h;
         float step_sec = 15.0f / (float)S.bpm;
-        for (s = 0; s < len; s++) if (tr->s[s].on) hit[nh++] = s;
+        for (s = 0; s < len; s++) if (tr->s0[s].on) hit[nh++] = s;
         for (h = 0; h < nh; h++) {
-            step_t *x = &tr->s[hit[h]];
+            step_t *x = &tr->s0[hit[h]];
             int gap = h < nh - 1 ? hit[h + 1] - hit[h] : hit[0] + len - hit[h];
             float grow, d = sound_decay(KIT(TRK_PERC, 0).p, &grow) * pl_powf(1.2f, (float)SHAPE(TRK_PERC, 0).dec);
             float want = (float)gap * step_sec * st->kfit;
@@ -1314,7 +1404,7 @@ enum { EV_NONE, EV_GHOST, EV_DROP, EV_FROM_L, EV_FROM_R, EV_RAT, EV_ACC,
 static int ev_has_notes(const track_t *tr, int len)
 {
     int s;
-    for (s = 0; s < len; s++) if (tr->s[s].on) return 1;
+    for (s = 0; s < len; s++) if (tr->s0[s].on) return 1;
     return 0;
 }
 
@@ -1334,7 +1424,7 @@ static uint32_t voice_of(const float *p, int tune, int *note0)   /* ... *note0: 
         const int e = lab_model(p) - HORT_PLAITS, knob = (int)p[2];
         if (e >= 0) {
             midi = plts_base(e) + knob;
-            if (e == 6 || e == 22 || e == 23) iv = CHORD_TONES[pl_clampi((int)(p[4] * (11.22f / 127.0f)), 0, 10)];
+            if (lab_chord(p) >= 0) iv = CHORD_TONES[lab_chord(p)];
         } else midi += knob;
     } else if (!lab_lxr(p) && p[1] > 1.0f) {
         midi = 69 + (int)pl_floorf(12.0f * pl_log2f(p[1] * (1.0f / 440.0f)) + 0.5f);
@@ -1372,10 +1462,10 @@ static uint32_t ev_key(const pattern_t *pat, int *tonic)
         const uint32_t iv = ev_voice(l, &off);
         for (s = 0; s < len; s++) {
             uint32_t tones;
-            if (!tr->s[s].on) continue;
-            tones = rot12(iv, pc_of(tr->s[s].pit + off));
+            if (!trk_step(tr, s)[0].on) continue;
+            tones = rot12(iv, pc_of(trk_step(tr, s)[0].pit + off));
             for (pc = 0; pc < 12; pc++) if ((tones >> pc) & 1u && count[pc]++ < 3) hist[pc]++;
-            if (l == 0 && hint < 0) hint = pc_of(tr->s[s].pit + off);
+            if (l == 0 && hint < 0) hint = pc_of(trk_step(tr, s)[0].pit + off);
         }
     }
     for (m = 0; m < 2; m++)
@@ -1406,16 +1496,16 @@ static void key_fit(int lane)
         iv = ev_voice(l, &off);
         for (s = 0; s < (o->len ? o->len : STEPS); s++) {
             uint32_t tones;
-            if (!o->s[s].on) continue;
-            tones = rot12(iv, pc_of(o->s[s].pit + off));
+            if (!trk_step(o, s)[0].on) continue;
+            tones = rot12(iv, pc_of(trk_step(o, s)[0].pit + off));
             for (pc = 0; pc < 12; pc++) hist[pc] += (tones >> pc) & 1u;
             others = 1;
         }
     }
     for (s = 0; s < len; s++) {
-        if (!tr->s[s].on) continue;
+        if (!trk_step(tr, s)[0].on) continue;
         if (first < 0) first = s;
-        lo = pl_mini(lo, tr->s[s].pit); hi = pl_maxi(hi, tr->s[s].pit);
+        lo = pl_mini(lo, trk_step(tr, s)[0].pit); hi = pl_maxi(hi, trk_step(tr, s)[0].pit);
     }
     if (!others || first < 0 || (lane >= TRK_PERC && lo == hi)) return;   /* (it sets the key; a perc on one pitch) */
     (void)ev_key(pat, &tonic);
@@ -1428,8 +1518,8 @@ static void key_fit(int lane)
             for (t = -6; t <= 5; t++) {
                 int score = base + (t < 0 ? -t : t);
                 for (s = 0; s < len; s++)
-                    if (tr->s[s].on && (rot12(iv, pc_of(tr->s[s].pit + t + off)) & ~k)) score += 10;
-                if (lane == 0 && pc_of(tr->s[first].pit + t + off) != tonic) score += 4;   /* the bass starts at home */
+                    if (trk_step(tr, s)[0].on && (rot12(iv, pc_of(trk_step(tr, s)[0].pit + t + off)) & ~k)) score += 10;
+                if (lane == 0 && pc_of(trk_step(tr, first)[0].pit + t + off) != tonic) score += 4;   /* the bass starts at home */
                 if (score < best) { best = score; shift = t; mask = k; }
             }
         }
@@ -1437,8 +1527,8 @@ static void key_fit(int lane)
     if (lo + shift < PIT_LO) shift += 12;
     for (s = 0; s < len; s++) {
         int p, d, pick, found = 0;
-        if (!tr->s[s].on) continue;
-        p = pl_clampi(tr->s[s].pit + shift, PIT_LO, PIT_HI);
+        if (!trk_step(tr, s)[0].on) continue;
+        p = pl_clampi(trk_step(tr, s)[0].pit + shift, PIT_LO, PIT_HI);
         pick = p;
         for (m = 0; m < 2 && !found; m++)                  /* the whole chord in the scale; failing that, its root */
             for (d = 0; d <= 6 && !found; d++)
@@ -1448,7 +1538,7 @@ static void key_fit(int lane)
                     mine = rot12(m ? 1u : iv, pc_of(q + off));
                     if (!(mine & ~mask)) { pick = q; found = 1; }
                 }
-        tr->s[s].pit = (int8_t)pick;
+        trk_step_w(tr, s)->pit = (int8_t)pick;
     }
 }
 
@@ -1472,7 +1562,7 @@ static int has_line(const pattern_t *pat)
 {
     int l, s;
     for (l = 0; l < TRK_PERC; l++)
-        for (s = 0; s < (pat->t[l].len ? pat->t[l].len : STEPS); s++) if (pat->t[l].s[s].on) return 1;
+        for (s = 0; s < (pat->t[l].len ? pat->t[l].len : STEPS); s++) if (trk_step(&pat->t[l], s)->on) return 1;
     return 0;
 }
 int rnd_key_snap(int lane, int pit, int off)
@@ -1544,17 +1634,17 @@ static int ev_set(int i, int s, int op, int arg) { Q.ev[i][s].op = (int8_t)op; Q
 static int ev_line(const pattern_t *pat, int i)
 {
     const track_t *tr = &pat->t[i];
-    const int len = tr->len ? tr->len : STEPS;
+    const int len = pl_mini(trk_len(tr), STEPS);
     const uint32_t key = ev_key(pat, 0);
     int first = 0, off, tries, s;
     const uint32_t iv = ev_voice(i, &off);
-    while (first < len && !tr->s[first].on) first++;
+    while (first < len && !tr->s0[first].on) first++;
     for (tries = 0; tries < 8; tries++) {
         const int kind = rnd(0, 99), near = (rnd(0, 1) ? 1 : -1) * (rnd(0, 3) ? 1 : 2);
         s = rnd(0, len - 1);
         if (Q.ev[i][s].op != EV_NONE) continue;
-        if (tr->s[s].on) {
-            const int pit = tr->s[s].pit, to = key_move(pit, off, iv, key, near);
+        if (tr->s0[s].on) {
+            const int pit = tr->s0[s].pit, to = key_move(pit, off, iv, key, near);
             if (s == first) {                                 /* where the line lands: only its weight changes */
                 if (i != 0 && kind < 30) return ev_set(i, s, EV_ACC, rnd(0, 1) ? 2 : -2);
                 continue;
@@ -1570,7 +1660,7 @@ static int ev_line(const pattern_t *pat, int i)
                 if (kind < 45 && s != first) return ev_set(i, s, EV_DROP, 0);
                 if (kind < 60 && s != first) {                /* pushed a step */
                     const int d = rnd(0, 1) ? 1 : -1, t = (s + d + len) % len;
-                    if (tr->s[t].on || Q.ev[i][t].op != EV_NONE) continue;
+                    if (tr->s0[t].on || Q.ev[i][t].op != EV_NONE) continue;
                     Q.ev[i][s].op = EV_DROP;
                     return ev_set(i, t, d > 0 ? EV_FROM_L : EV_FROM_R, 0);
                 }
@@ -1586,7 +1676,7 @@ static int ev_line(const pattern_t *pat, int i)
             if (!m) continue;
             if (i == 0) {                                     /* bass: a pickup into the next time round */
                 if (s < len - 4) continue;
-                return ev_set(i, s, EV_ADD, key_move(tr->s[first].pit, off, iv, key, rnd(0, 1) ? 1 : -1));
+                return ev_set(i, s, EV_ADD, key_move(tr->s0[first].pit, off, iv, key, rnd(0, 1) ? 1 : -1));
             }
             if (s < len - 4 && rnd(0, 2)) continue;           /* the others: mostly an answer at the bar's end */
             return ev_set(i, s, EV_ADD, i == 1 && rnd(0, 1) ? m->pit : key_move(m->pit, off, iv, key, near));
@@ -1599,7 +1689,7 @@ static int ev_mutate(const pattern_t *pat, int i)
 {
     const track_t *tr = &pat->t[i];                        /* i: a lane */
     const int trk = i - TRK_PERC;                          /* a drum's role */
-    int len = tr->len ? tr->len : STEPS, tries, s;
+    int len = pl_mini(trk_len(tr), STEPS), tries, s;
     if (!ev_has_notes(tr, len)) return 0;
     if (i < TRK_PERC) return ev_line(pat, i);
     for (tries = 0; tries < 6; tries++) {
@@ -1607,10 +1697,10 @@ static int ev_mutate(const pattern_t *pat, int i)
         s = rnd(0, len - 1);
         if (Q.ev[i][s].op != EV_NONE) continue;
         if (trk == 0 && s == 0) continue;                     /* the kick on 1 holds the floor */
-        if (tr->s[s].on) {                                    /* a note: thin, ratchet, accent, slip */
+        if (tr->s0[s].on) {                                    /* a note: thin, ratchet, accent, slip */
             if (trk == 0 ? kind < 45 : trk == 2 ? kind < 25 : kind < 30) {   /* slip one step (kick, perc) or drop */
                 int d = rnd(0, 1) ? 1 : -1, t = (s + d + len) % len;
-                if ((trk == 0 || trk == 3) && !tr->s[t].on && Q.ev[i][t].op == EV_NONE && !(trk == 0 && t == 0)) {
+                if ((trk == 0 || trk == 3) && !tr->s0[t].on && Q.ev[i][t].op == EV_NONE && !(trk == 0 && t == 0)) {
                     Q.ev[i][s].op = EV_DROP;
                     Q.ev[i][t].op = d > 0 ? EV_FROM_L : EV_FROM_R;
                     return 1;
@@ -1626,7 +1716,7 @@ static int ev_mutate(const pattern_t *pat, int i)
                 return 1;
             }
         } else {                                              /* a rest: a ghost note */
-            int near = tr->s[(s + len - 1) % len].on || tr->s[(s + 1) % len].on;
+            int near = tr->s0[(s + len - 1) % len].on || tr->s0[(s + 1) % len].on;
             if (trk == 0 && (s % 2 == 0 || rnd(0, 2))) continue;       /* a ghost kick only off the beat, seldom */
             if (trk == 1 && !near && rnd(0, 1)) continue;               /* snare ghosts hug the backbeat */
             Q.ev[i][s].op = EV_GHOST;
@@ -1653,8 +1743,8 @@ void ev_bar(uint32_t bar)
     if (Q.ev_sub && ev_key(pat, &Q.ev_tonic) == rot12(0xAB5, Q.ev_tonic) && Q.ev_amt > 85) {
         int notes = 0;
         for (i = 0; i < TRK_PERC; i++) {
-            const int len = pat->t[i].len ? pat->t[i].len : STEPS;
-            for (s = len - 8; s < len; s++) notes += s >= 0 && pat->t[i].s[s].on;
+            const int len = trk_len(&pat->t[i]);
+            for (s = len - 8; s < len; s++) notes += s >= 0 && trk_step(&pat->t[i], s)->on;
         }
         if (notes >= 3) Q.ev_sub = 2;
     }
@@ -1668,7 +1758,7 @@ void ev_bar(uint32_t bar)
                     int o = Q.ev[i][s].op;
                     Q.ev[i][s].op = EV_NONE;
                     if (o == EV_FROM_L || o == EV_FROM_R) {   /* a slip goes back as a whole */
-                        int len = pat->t[i].len ? pat->t[i].len : STEPS, f = (s + (o == EV_FROM_L ? -1 : 1) + len) % len;
+                        int len = pl_mini(trk_len(&pat->t[i]), STEPS), f = (s + (o == EV_FROM_L ? -1 : 1) + len) % len;
                         if (Q.ev[i][f].op == EV_DROP) Q.ev[i][f].op = EV_NONE;
                     }
                 }
@@ -1690,7 +1780,7 @@ void ev_bar(uint32_t bar)
 static const step_t *ev_model(const track_t *tr, int s, int len)
 {
     int k;
-    for (k = 1; k <= len; k++) { const step_t *m = &tr->s[(s - k + len * 2) % len]; if (m->on) return m; }
+    for (k = 1; k <= len; k++) { const step_t *m = trk_step(tr, (s - k + len * 2) % len); if (m->on) return m; }
     return 0;
 }
 
@@ -1707,12 +1797,12 @@ static uint32_t ev_held(int from, int wide)   /* the original chord: what B S M 
     int l, k;
     for (l = 0; l < TRK_PERC; l++) {
         const track_t *tr = &S.pat[Q.cur_slot].t[l];
-        const int len = tr->len ? tr->len : STEPS;
+        const int len = trk_len(tr);
         const step_t *m;
         int off, any = 0;
         const uint32_t iv = ev_voice(l, &off);
         for (k = from; k < from + wide && k < len; k++)
-            if (tr->s[k].on) { held |= rot12(iv, pc_of(tr->s[k].pit + off)); any = 1; }
+            if (trk_step(tr, k)->on) { held |= rot12(iv, pc_of(trk_step(tr, k)->pit + off)); any = 1; }
         if (!any && (m = ev_model(tr, from, len)) != 0) held |= rot12(iv, pc_of(m->pit + off));   /* (a note still ringing) */
     }
     return held;
@@ -1736,13 +1826,13 @@ static const step_t *ev_turn(int ch, const track_t *tr, const step_t *e, int pla
     else {                                                    /* the bass fills a chord it would leave out */
         const step_t *m;
         if (ch != 0 || play != from + (Q.ev_sub == 2 ? 0 : 2)) return e;
-        for (k = from; k < from + wide; k++) if (tr->s[k].on) return e;
+        for (k = from; k < from + wide; k++) if (tr->s0[k].on) return e;
         if (!(m = ev_model(tr, play, len))) return e;
         v = *m; v.on = 1; v.prob = 100; v.met = 1; v.mph = 0; v.rat = 1; v.dly = 0;
     }
     iv = ev_voice(ch, &off);
     for (d = 1; d < TRK_PERC; d++)                            /* is anyone above the bass playing here? */
-        for (k = from; k < from + wide && k < len; k++) lead |= S.pat[Q.cur_slot].t[d].s[k].on;
+        for (k = from; k < from + wide && k < len; k++) lead |= trk_step(&S.pat[Q.cur_slot].t[d], k)->on;
     pick = v.pit;
     for (d = -6; d <= 6; d++) {
         const int p = v.pit + d, pc = pc_of(p + off);
@@ -1772,14 +1862,16 @@ const step_t *ev_step(int ch, const track_t *tr, int play, int len)
 static const step_t *ev_varied(int ch, const track_t *tr, int play, int len)
 {
     static step_t v;
-    const step_t *o = &tr->s[play];
-    int op = Q.ev_slot == Q.cur_slot ? Q.ev[ch][play].op : EV_NONE, arg = Q.ev[ch][play].arg;
-    if (Q.ev_fill && play >= len - 4 && (ch == TRK_PERC + 1 || ch == TRK_PERC + 2)) {   /* a fill: the snare builds, the hats roll */
+    const step_t *o = trk_step(tr, play);
+    const int in_bar = play % STEPS;                          /* (the changes are a bar's: over a long track too) */
+    const int fill_at = len > STEPS ? in_bar - (STEPS - 4) : play - (len - 4);
+    int op = Q.ev_slot == Q.cur_slot ? Q.ev[ch][in_bar].op : EV_NONE, arg = Q.ev[ch][in_bar].arg;
+    if (Q.ev_fill && fill_at >= 0 && (ch == TRK_PERC + 1 || ch == TRK_PERC + 2)) {   /* a fill: the snare builds, the hats roll */
         const step_t *m = o->on ? o : ev_model(tr, play, len);
         if (!m) return o;
         v = *m;
         v.on = 1; v.prob = 100; v.met = 1;
-        if (ch == TRK_PERC + 1) { v.vol = (int8_t)pl_clampi(3 + (play - (len - 4)) * 2, 1, 8); v.rat = play == len - 1 ? 2 : 1; }
+        if (ch == TRK_PERC + 1) { v.vol = (int8_t)pl_clampi(3 + fill_at * 2, 1, 8); v.rat = fill_at == 3 ? 2 : 1; }
         else if (o->on) v.rat = 2;
         else return o;
         return &v;
@@ -1794,7 +1886,7 @@ static const step_t *ev_varied(int ch, const track_t *tr, int play, int len)
         return &v;
     }
     case EV_FROM_L: case EV_FROM_R: {
-        const step_t *m = &tr->s[(play + (op == EV_FROM_L ? -1 : 1) + len) % len];
+        const step_t *m = trk_step(tr, (play + (op == EV_FROM_L ? -1 : 1) + len) % len);
         return m->on && !o->on ? m : o;
     }
     case EV_RAT:
@@ -1834,21 +1926,26 @@ static int ev_commit(int dst, int clear)
     const pattern_t *src = &S.pat[Q.cur_slot];
     pattern_t *out;
     static step_t nt[STEPS];
-    int i, s;
+    int i, s, pg;
     if (!ev_any()) return 0;
     if (dst != Q.cur_slot) pattern_copy(dst, Q.cur_slot);   /* a new pattern: the notes and the kit, then the variation on top */
     out = &S.pat[dst];
     for (i = 0; i < NLANE; i++) {
         const track_t *tr = &src->t[i];
-        int len = tr->len ? tr->len : STEPS, f = Q.ev_fill, sub = Q.ev_sub;
+        int len = trk_len(tr), f = Q.ev_fill, sub = Q.ev_sub;
         Q.ev_fill = 0; Q.ev_sub = 0;                          /* a fill and a turnaround are moments, not the pattern */
-        for (s = 0; s < STEPS; s++) {
-            const step_t *e = s < len ? ev_step(i, tr, s, len) : &tr->s[s];
-            if (e) nt[s] = *e;
-            else { nt[s] = tr->s[s]; nt[s].on = 0; }
+        for (pg = 0; pg < trk_npages(tr); pg++) {
+            int any = 0;
+            for (s = 0; s < STEPS; s++) {
+                const int at = pg * STEPS + s;
+                const step_t *e = at < len ? ev_step(i, tr, at, len) : trk_step(tr, at);
+                if (e) nt[s] = *e;
+                else { nt[s] = *trk_step(tr, at); nt[s].on = 0; }
+                any |= nt[s].on | trk_step(tr, at)->on;
+            }
+            if (any) (void)trk_page_put(&out->t[i], pg, nt);
         }
         Q.ev_fill = f; Q.ev_sub = sub;
-        for (s = 0; s < STEPS; s++) out->t[i].s[s] = nt[s];
     }
     if (clear) pl_memset(Q.ev, 0, sizeof Q.ev);
     return 1;
@@ -1856,7 +1953,7 @@ static int ev_commit(int dst, int clear)
 
 int ev_keep(void) { return ev_commit(Q.cur_slot, 1); }
 
-int ev_save_new(void)                                         /* -1: nothing to keep, -2: no free pattern */
+int ev_save_new(void)                                         /* -1: nothing to keep, -2: no free pattern, -3: no room */
 {
     int k, dst = -1;                                          /* the variation if one runs, else the pattern as it is
                                                                * (a roll on the RANDOM page, kept as a new pattern) */
@@ -1867,7 +1964,7 @@ int ev_save_new(void)                                         /* -1: nothing to 
     }
     if (dst < 0) return -2;
     undo_touch(U_PATTERN, dst, 0);
-    if (ev_any()) ev_commit(dst, 0);
-    else pattern_copy(dst, Q.cur_slot);
+    if (ev_any()) return ev_commit(dst, 0) ? dst : -3;
+    pattern_copy(dst, Q.cur_slot);
     return dst;
 }

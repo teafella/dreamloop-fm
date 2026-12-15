@@ -1,0 +1,110 @@
+# tracks over 16 steps: rolls fill every page, undo gets all of it back, the pool's limit, locks past step 16
+wait 4600
+echo == a sound lock and a level on page 3 of the bass, then OCT+ on TRACKS: the lock doubles with it
+tracklen 0 48
+tap OCT+
+wait 300
+tap OCT+
+wait 300
+down w5
+wait 700
+turn PRESETS 2
+wait 300
+up w5
+wait 500
+locksat
+keep 0
+tap HOME
+wait 1200
+tap OCT+
+wait 500
+locksat
+long
+trip
+locksat
+echo == a roll of one 128-step drum, and back
+tap S1
+wait 300
+tracklen 3 128
+tap ARP
+wait 800
+keep 1
+tap ARP
+wait 900
+long
+tap UNDO
+wait 600
+same 1
+tap UNDO
+wait 100
+echo == every lane 128 steps, each rolled: the pool full
+tracklen 0 128
+tracklen 1 128
+tracklen 2 128
+tracklen 4 128
+tracklen 5 128
+tracklen 6 128
+tap K
+wait 300
+tap ARP
+wait 900
+tap S
+wait 300
+tap ARP
+wait 900
+tap H
+wait 300
+tap ARP
+wait 900
+tap P
+wait 300
+tap ARP
+wait 900
+long
+shot roll128
+keep 2
+echo == all four drums again (28 pages), and back
+tap ARP
+wait 900
+same 2
+tap UNDO
+wait 600
+same 2
+echo == one bass roll, and back
+tap K
+wait 300
+tap ARP
+wait 900
+tap UNDO
+wait 600
+same 2
+trip
+echo == pool full: a note on page 2 of another pattern
+tap SEQ
+wait 500
+tap w2
+wait 500
+tap HOME
+wait 1200
+tracklen 0 32
+long
+tap HOME
+wait 500
+tap OCT+
+wait 300
+tap w3
+wait 600
+shot noroom
+long
+echo == pool full: OCT+ on TRACKS is refused, the length stays
+tracklen 0 16
+setstep 0 2
+tap HOME
+wait 1200
+shot nd0
+tap OCT+
+wait 300
+tap OCT+
+wait 400
+shot nodouble
+long

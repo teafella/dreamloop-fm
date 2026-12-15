@@ -8,7 +8,7 @@ DreamLoop FM is [Sleepy Circuits](https://github.com/teafella/dreamloop-fm)' for
 firmware still calls itself PlayLoop FM in its version string, files and package names; the boot screen is DreamLoop's.
 
 What you get: seven lanes of 16 steps (bass, synth, melody and four drums), 24 Plaits engines, the Hortator drum
-engines, LXR drums, four synth machines, a filter and two envelopes on every sound, four LFOs on every track, per-step parameter locks,
+engines, LXR drums, four synth machines, a filter and two envelopes on every sound, two LFOs on every track, per-step parameter locks,
 16 punch-in effects, a delay and a reverb with pages of their own, per-pattern mixes, a song list, a pattern dice with
 a dozen styles, a keyboard, a Launchpad / monome mode and a library of 16 songs in the FM-1's flash. Graphics are 1-bit
 like on the Playdate, redrawn for the 240 × 240 display, with a selectable palette (Playdate, Paper, Night, Amber,
@@ -19,8 +19,7 @@ Mint, Blueprint). Loop responsibly.
 Everything below is in this fork and not in upstream 2.1.1 (the full list, newest first, is in
 [CHANGELOG.md](CHANGELOG.md)):
 
-- **DELAY and REVERB pages.** FX again, twice: delay time, feedback and tone; reverb amount, decay and tone; KNOB 4 is
-  the effect's amount, or with a track or drum picked, its send.
+- **DELAY, REVERB and COMPRESSOR pages.** FX again: the master effects' own knobs (a track's sends are on MIX).
 - **SPACE reverb** (ported from upstream): the reverb amount goes both ways from OFF, right is ROOM, left is SPACE, a big
   dark hall of 2 to 25 seconds. The reverb now comes after DRIVE and COMP, and the drive and compressor are retuned.
 - **USB out at full level.** The MASTER pot sets the speaker and headphones only; the USB audio feed always carries the
@@ -28,7 +27,7 @@ Everything below is in this fork and not in upstream 2.1.1 (the full list, newes
 - **Seven lanes: B S M and four drums** (D-K, D-S, D-H, D-P), each with its own steps, length, speed and sound.
 - **Voices:** ANALOG, TRX and EFM (Hortator's synthesized engines), all 24 PLAITS engines, LXR drums, and a four-machine
   SYNTH voice (DUAL, PULSE, TONE, BITS) that plays notes.
-- **Two filters, two envelopes** on every sound (ENV: filter 1, ADSR, filter 2, ENV 2 with a destination), four LFOs
+- **Two filters, two envelopes** on every sound (ENV: filter 1, ADSR, filter 2, ENV 2 with a destination), two LFOs
   on each track reaching every sound setting, a slide per lane, nudge a step an eighth at a time.
 - **Per-step parameter locks** (64 per pattern), **sub-sequences** (which passes a step plays on), a kit per pattern.
 - **Song mode is a list** of up to 99 rows: pattern, repeats and its own mutes.
@@ -97,10 +96,10 @@ OCT- / OCT+ walk them, or hold HOME for the overview.
 | **Steps (HOME)** | the 16 steps; hold a step: trigger length (KNOB 1), ratchet, chance, sub-sequence (◆ plays, _ rests, 2 to 4 passes), nudge with OCT- / OCT+. HOME again: **Tracks**, all seven lanes a row each: KNOB 1 length, 2 speed (×2, ×1, ½ …), 3 slide, 4 swing |
 | **Sound / Synth** | KNOB 1 VOICE, KNOB 2 the engine or type of it, then the voice's knobs (see Voices) |
 | **ENV** | Filter 1 (cutoff, resonance, type, envelope amount, with its curve), then the ADSR envelope, then Filter 2, then ENV 2 (attack, decay, depth, destination). Hold ENV: another preset for this sound |
-| **LFO** | LFO 1; again LFO 2, 3, 4 (four on every track). KNOB 1 target, then shape, rate, depth. D's drums each have their own: hold a drum key and turn. Targets reach every sound setting, the sends and the punch-ins. Unmuting a track or drum restarts its own LFOs on the nearest bar line (in a bar's second half: the next one), so a little early or late is the same |
+| **LFO** | LFO 1; again LFO 2 (two on every track, and every pattern has its own). KNOB 1 target, then shape, rate, depth. D's drums each have their own: hold a drum key and turn. Targets reach every sound setting, the sends and the punch-ins. Unmuting a track or drum restarts its own LFOs on the nearest bar line (in a bar's second half: the next one), so a little early or late is the same |
 | **EDIT** | the voice's own parameters, a scope above the knobs. Tap EDIT for the next page, or hold EDIT and turn a knob to go either way |
 | **ARP / Random** | the pattern dice (below) |
-| **FX** | punch-ins. FX again: **Delay** (time, feedback, tone, amount). FX again: **Reverb** (amount, decay, tone, amount). Both open on the master; B S M D or K S H P picks one and KNOB 4 is its send, the same key again: the master |
+| **FX** | punch-ins. FX again: **Delay** (time, feedback, tone, amount). FX again: **Reverb** (room, decay, tone, amount). FX again: **Compressor** (comp, attack, release, gain). These three are the master's: a track's own sends are on MIX |
 | **GLO (Mix)** | the sum: level, compressor, drive, reverb (amount: right ROOM, left SPACE), with the B S M D rail. Tap a track or drum for its pan, drive, delay and reverb send; tap again for the sum. GLO again: **Setup**. Again: the final mix as a **spectrum** or a **goniometer** (any knob changes the view; on the goniometer ALGORITHM pans what is picked) |
 | **Patterns** | 16 patterns; tap one to play it, hold one and press another to copy, hold one and press ENV to give it its own kit |
 | **Song** | a list of rows (see below) |
@@ -116,6 +115,14 @@ shape ECHO too. TIME from the middle right is a note value (1/16, 1/8T,
 (LP), right brighter and thinner (HP). Reverb DECAY is AUTO (follows the amount) or
 set by hand (ROOM 0.3 to 6 s, SPACE 2 to 25 s); TONE is the same filter in the tail. Sends stay per pattern; time, feedback, decay,
 the amounts and the tones are the song's. A song saved before these pages sounds the same.
+
+**Compressor page.** One stereo compressor for the whole mix, modelled on the WMD MSCL (a dbx "Over Easy" style soft
+knee). **COMP** is the same knob as on MIX and does it all at once: it lowers the threshold, raises the ratio from 1.25:1
+to infinite and adds make-up gain. **ATTACK** (0.15 ms to 0.1 s a dB) and **RELEASE** (0.6 ms to 4 s a dB) set how fast
+it moves, and **GAIN** is ±35 dB after it. A stereo-linked true-peak limiter follows (4x look between samples, 0.7 ms ahead, -1 dB), so high settings limit the
+peaks. It all sits last in the chain, after the punch-ins, delay and reverb; only the master volume comes after it. The
+detector is RMS and does not hear below about 90 Hz. The picture is its curve with the sound on it, and the gain taken
+off over the last moments. The settings are the song's.
 
 **Song mode is a list.** Each row is a pattern, how many times it plays (1 to 16) and its own mutes, up to 99 rows.
 KNOB 1 or a white key: the pattern; KNOB 2: repeats; KNOB 3: move the row; KNOB 4: pick a row (past the last, two clicks
@@ -178,9 +185,9 @@ the sum. Holding the key plays the track once so you hear what you set.
 
 - Every pattern has its own mix (level, pan, drive, delay and reverb sends, slide, swing). A pattern with nothing of its
   own takes the one in use; copying a pattern copies it. The sum is the song's.
-- **Signal path:** voices, punch-ins (echo, spew), drive, compressor, reverb, tape / reverse capture, master. The reverb
-  sits after drive and compressor, so its tail is not crushed or pumped. The compressor listens to the drums' share of the
-  mix, so a held bass or pad does not pin it down.
+- **Signal path:** voices, punch-ins (echo, spew), drive, reverb, tape / reverse, compressor, master. The compressor
+  takes the whole mix, reverb tail and punch-ins included. It listens to the drums' share of the mix, so a held bass or
+  pad does not pin it down.
 - Defaults: level 100, centre, drive off, delay send off, reverb send 100 %.
 - STEMS carry each track's level and drive; pan, delay and reverb happen on the sum.
 

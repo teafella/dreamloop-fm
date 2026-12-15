@@ -1,0 +1,58 @@
+# TRACKS: a lane held, another tapped: its steps, length and speed copied over; undo gets the old ones back
+wait 4600
+setstep 0 1
+setstep 0 18
+setstep 0 35
+tracklen 0 40
+plock 0 2 1 40
+plock 1 5 1 -20
+setstep 1 4
+tap HOME
+wait 600
+keep 0
+echo == bass held, synth tapped
+down K
+wait 300
+tap S
+wait 100
+shot cp_synth
+up K
+wait 100
+long
+locksat
+tap UNDO
+wait 600
+shot cp_undo
+same 0
+echo == bass onto the kick, then the kick onto the hat
+down K
+wait 300
+tap S1
+wait 100
+up K
+down S1
+wait 300
+tap S3
+wait 100
+up S1
+long
+locksat
+trip
+echo == drummed together (under the hold time) and D as a whole: nothing copied
+keep 1
+down K
+wait 34
+tap H
+up K
+wait 200
+down P
+wait 300
+tap K
+up P
+wait 200
+down K
+wait 300
+tap P
+up K
+wait 200
+same 1
