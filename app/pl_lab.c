@@ -1233,11 +1233,11 @@ static float e2_frac(const sound_t *v, int e, int *bipolar)
     return (float)(int8_t)v->x[X_E2DEP] / 127.0f;
 }
 
-/* filter 2's places: low, band, high, bell, low shelf, high shelf, off */
-static int f2_of(const sound_t *v) { const int t = v->x[X_F2TYPE]; return t >= 1 && t <= 6 ? t - 1 : 6; }
+/* filter 2's places: off, low, band, high, bell, low shelf, high shelf (the byte is the place) */
+static int f2_of(const sound_t *v) { const int t = v->x[X_F2TYPE]; return t >= 1 && t <= 6 ? t : 0; }
 void env_view2(const sound_t *v, envview_t *o)
 {
-    static const uint8_t AS[7] = {0, 1, 2, 3, 11, 12, 13};   /* those places among filter 1's */
+    static const uint8_t AS[7] = {13, 0, 1, 2, 3, 11, 12};   /* those places among filter 1's */
     const float *p = v->p;
     float q;
     env_view(v, o);
@@ -1307,18 +1307,20 @@ void env_text(const sound_t *v, int e, char *buf, int cap)
 float env_frac(const sound_t *v, int e, int *bipolar)
 {
     envview_t o;
+    int f2c = 0;                                     /* (the noise filter's second type knob has no off) */
     env_view(v, &o);
     *bipolar = 0;
     if (e >= EV_E2ATK) return e2_frac(v, e, bipolar);
     if (e >= EV_CUT2) {
         env_view2(v, &o);
-        if (classic(v->p) && e == EV_ENV2) return 0.0f;
+        f2c = classic(v->p);
+        if (f2c && e == EV_ENV2) return 0.0f;
         e -= EV_CUT2;
     }
     switch (e) {
     case EV_CUT: return pl_clampf(pl_log2f(o.hz / 30.0f) / 9.06f, 0.0f, 1.0f);
     case EV_RES: return o.res;
-    case EV_TYPE: return (float)o.type / 13.0f;
+    case EV_TYPE: return (float)(f2c ? o.type : (o.type + 1) % 14) / 13.0f;      /* off at the left, then low */
     case EV_ENV: *bipolar = 1; return pl_clampf(o.oct / 6.0f, -1.0f, 1.0f);
     case EV_ATK: return o.atk < 0.002f ? 0.0f : pl_clampf(pl_log2f(o.atk / 0.002f) / 9.97f, 0.0f, 1.0f);
     case EV_DEC: return pl_clampf(pl_log2f(pl_maxf(o.dec, 0.005f) / 0.005f) / 10.6f, 0.0f, 1.0f);
@@ -1350,8 +1352,7 @@ static void f2_set(sound_t *v, int e, int d)
         return;
     }
     if (e == EV_TYPE2) {
-        const int at = pl_clampi(f2_of(v) + (d > 0 ? 1 : -1), 0, 6);
-        v->x[X_F2TYPE] = (uint8_t)(at < 6 ? at + 1 : 0);
+        v->x[X_F2TYPE] = (uint8_t)pl_clampi(f2_of(v) + (d > 0 ? 1 : -1), 0, 6);
         return;
     }
     if (!v->x[X_F2TYPE]) v->x[X_F2TYPE] = 1;       /* on: low */
@@ -1412,7 +1413,7 @@ void env_set(int ch, int snd, int e, int d)
         else if (ac) knob_add(p, 5, d);
         else byte_add(&v->x[X_RES], d);
         break;
-    case EV_TYPE: ftype_put(v, pl_clampi(ftype_of(v) + (d > 0 ? 1 : -1), 0, 13)); break;
+    case EV_TYPE: ftype_put(v, (pl_clampi((ftype_of(v) + 1) % 14 + (d > 0 ? 1 : -1), 0, 13) + 13) % 14); break;   /* places: off, low .. */
     case EV_ENV:
         if (syn) p[10] = pl_clampf(p[10] + 0.25f * (float)d, -4.0f, 6.0f);
         else if (ac) knob_add(p, 6, d);
@@ -1468,5 +1469,5 @@ int env_target(const float *p, int e)
     }
 }
 /* the TYPE switch a lock walks (11 places, as the knob): where this sound is */
-int env_ftype_at(const sound_t *v) { return ftype_of(v); }
+int env_ftype_at(const sound_t *v) { return (ftype_of(v) + 1) % 14; }       /* its place on the knob: off first */
 int env_f2type_at(const sound_t *v) { return f2_of(v); }

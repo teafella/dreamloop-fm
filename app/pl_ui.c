@@ -26,6 +26,7 @@ static uint8_t key_used[NKEYS], key_had[NKEYS], btn_used[NBTN];
 static uint8_t edit_held;                            /* EDIT is down: the knobs pick the edit page */
 static void kit_ask_all(int src);
 static void keys_octave(int d);
+static void length_double(int up);
 static int8_t keys_on PL_POOL, keys_oct PL_POOL, keys_last PL_POOL;   /* the keyboard (see keys_toggle_to) */
 static int white_of[NKEYS], black_of[NKEYS];     /* note key -> white index / black index, -1 */
 static uint32_t both_at;                         /* OCT- and OCT+ both down since */
@@ -1654,6 +1655,18 @@ int ui_scale_text(char *out, int n, float *frac)
     }
     return sc;
 }
+/* the key's notes (a chosen scale, else the one found in the notes) in a dim glow, the other keys dark */
+static void key_glow(void)
+{
+    int r, m, i, have = 0;
+    unsigned mk = 0;
+    if (S.mix.scale) { mk = scale_mask((S.mix.scale - 1) / 12, (S.mix.scale - 1) % 12); have = 1; }
+    else if (scale_auto(&r, &m)) { mk = scale_mask(m, r); have = 1; }
+    for (i = 0; i < NKEYS; i++) {
+        const int pc = (((i - 7 + keys_oct * 12) % 12) + 12) % 12;
+        pl_leds[NBTN + i] = have && (mk >> pc) & 1u ? LED_GLOW : LED_OFF;
+    }
+}
 static void scale_turn(int d)
 {
     const int a = d > 2 || d < -2 ? 12 : 1;          /* (a fast turn: a whole mode at a time) */
@@ -1718,6 +1731,53 @@ static void keys_toggle_to(int on)
     keys_last = -1;
     toast(keys_on ? (U.page == PG_STEP || U.page == PG_RANDOM ? "keyboard mode: notes for the step" : "keyboard mode: play notes") : "step mode");
 }
+/* SCL held: the keys move the selected track's whole sequence (every page, the picked lanes) so that its root, the note
+ * of its first step, lands on the key; OCT- / OCT+ shift it an octave. The root's key is the only one lit meanwhile. */
+static uint8_t scl_held PL_POOL;
+static int seq_root(int *pit)
+{
+    int l, i;
+    for (l = 0; l < NLANE; l++) {
+        const track_t *tr = &S.pat[Q.cur_slot].t[l];
+        if (!lane_picked(l)) continue;
+        for (i = 0; i < trk_len(tr); i++) {
+            const step_t *s = trk_step(tr, i);
+            if (s->on) { *pit = s->pit; return 1; }
+        }
+    }
+    return 0;
+}
+static void seq_transpose(int d)
+{
+    int l, i;
+    if (!d) return;
+    for (l = 0; l < NLANE; l++) {                     /* (all or none: the intervals stay) */
+        const track_t *tr = &S.pat[Q.cur_slot].t[l];
+        if (!lane_picked(l)) continue;
+        for (i = 0; i < trk_len(tr); i++) {
+            const step_t *s = trk_step(tr, i);
+            if (s->on && (s->pit + d < PIT_LO || s->pit + d > PIT_HI)) { toast("out of range"); return; }
+        }
+    }
+    if (all_drums()) undo_touch(U_PATTERN, Q.cur_slot, 0); else undo_touch(U_TRACK, Q.cur_slot, cur_lane());
+    for (l = 0; l < NLANE; l++) {
+        track_t *tr = &S.pat[Q.cur_slot].t[l];
+        if (!lane_picked(l)) continue;
+        for (i = 0; i < trk_len(tr); i++) {
+            const step_t *s = trk_step(tr, i);
+            if (s->on) trk_step_w(tr, i)->pit = (int8_t)(s->pit + d);
+        }
+    }
+    ui_mark_dirty();
+    U.full_redraw = 1;
+}
+static void seq_root_to(int pit)
+{
+    int root;
+    if (seq_root(&root)) seq_transpose(pit - root);
+    else toast("no notes");
+}
+
 static void keys_octave(int d)
 {
     char msg[20];
@@ -2037,10 +2097,6 @@ static void button_down(int b)
         toast(rec ? (IS_FX_PAGE(U.page) ? "rec: hold fx" : "rec: play the pads") : "rec off");
         break;
     case B_HOME: break;                               /* on release: STEP; held: the page map */
-    case B_SCL:                                       /* the keyboard, on and off, on any page */
-        keys_toggle_to(!keys_on);
-        btn_used[B_SCL] = 1;
-        break;
     case B_LFO:
         if (ui_on_lfo()) { lfo_set = (int8_t)(lfo_set ^ 1); go_page(lfo_set ? PG_LFO2 : PG_LFO); }   /* LFO 1, 2, 1 */
         else go_page(PG_LFO);
@@ -2072,7 +2128,21 @@ static void button_down(int b)
         } else if (U.page != PG_RANDOM) { go_page(PG_RANDOM); btn_used[B_ARP] = 1; }
         break;
     }
+    case B_SCL:                                       /* (on release, if nothing was done with it: keyboard mode on or off) */
+        scl_held = 1;
+        break;
     case B_OCTDN: case B_OCTUP:                       /* on release: page, or help with both; a step held: nudge */
+        if (scl_held) { seq_transpose(b == B_OCTUP ? 12 : -12); btn_used[b] = 1; btn_used[B_SCL] = 1; break; }   /* SCL held: an octave */
+        {   /* a channel's key held (step mode): OCT+ doubles its length, OCT- halves it, as on TRACKS */
+            const int h = tracks_held(), d = parts_held();
+            if ((h >= 0 || d >= 0) && !can_nudge() && !fx_mode() && U.page != PG_SONG && U.page != PG_PATTERN && U.page != PG_LIB) {
+                if (h >= 0) key_used[BLACK_KEY[BK_K + h]] = 1;
+                if (d >= 0) key_used[BLACK_KEY[BK_S1 + d]] = 1;
+                length_double(b == B_OCTUP);
+                btn_used[b] = 1;
+                break;
+            }
+        }
         if (can_nudge()) { nudge(b == B_OCTUP ? 1 : -1); btn_used[b] = 1; }
         break;
     default:
@@ -2393,6 +2463,11 @@ static void length_double(int up)
 
 static void button_up(int b, uint32_t held)
 {
+    if (b == B_SCL) {                                /* a tap: keyboard mode on or off (held, with a key or OCT: it transposed) */
+        scl_held = 0;
+        if (!btn_used[B_SCL] && held < TAP_MS) keys_toggle_to(!keys_on);
+        U.full_redraw = 1;
+    }
     if (b == B_SAVE && !btn_used[B_SAVE]) save_press();
     if (b == B_SEQ) U.full_redraw = 1;
     if (b == B_SEQ && !btn_used[B_SEQ] && (U.page == PG_SONG || held < TAP_MS))   /* (held: only a look) */
@@ -2669,6 +2744,14 @@ void ui_frame(const pl_input_t *real)
             prev.keys |= 1u << i;
             continue;
         }
+        if (scl_held && !fx_mode()) {                  /* SCL held: the sequence moves so its root is this key */
+            seq_root_to(keys_pit(i));
+            btn_used[B_SCL] = 1;
+            key_used[i] = 1;
+            jumped |= 1u << i;
+            prev.keys |= 1u << i;
+            continue;
+        }
         if (keys_live()) { key_used[i] = 1; keys_note(i); prev.keys |= 1u << i; continue; }
         if (white_of[i] >= 0) white_down(white_of[i], i);
         else black_down(black_of[i], i);
@@ -2905,21 +2988,30 @@ void ui_leds(void)
             pl_leds[NBTN + BLACK_KEY[BK_S1 + i]] = ((m >> TRK_PERC) | (m >> (4 + i))) & 1 ? LED_OFF : LED_ON;
         pl_leds[NBTN + BLACK_KEY[BK_MUTE]] = LED_OFF;
     }
-    if (ui_keys() && !fx_mode()) {                   /* the keyboard: the white keys lit, the C keys brighter, the last note on */
-        for (i = 0; i < NKEYS; i++) pl_leds[NBTN + i] = white_of[i] >= 0 ? ((i - 7) % 12 == 0 ? LED_ON : LED_MID) : LED_GLOW;
-        if (S.mix.scale) {                                /* a chosen scale: its notes lit, the rest dim */
-            const unsigned mk = scale_mask((S.mix.scale - 1) / 12, (S.mix.scale - 1) % 12);
-            for (i = 0; i < NKEYS; i++) {
-                const int pc = (((i - 7 + keys_oct * 12) % 12) + 12) % 12;
-                pl_leds[NBTN + i] = (mk >> pc) & 1u ? LED_ON : LED_GLOW;
-            }
-        }
+    if (scl_held && !fx_mode()) {                   /* SCL held: the keys follow the octave of the current step (else of the root) when it leaves them */
+        int p = 0, ok = 0;
+        if (U.page == PG_STEP || U.page == PG_RANDOM) { const step_t *cs = &cur_steps()[U.cursor]; if (cs->on) { p = cs->pit; ok = 1; } }
+        if (!ok) ok = seq_root(&p);
+        if (ok && (p + 7 - keys_oct * 12 < 0 || p + 7 - keys_oct * 12 >= NKEYS))      /* (only when it left the keys: a key you hit stays where it is) */
+            keys_oct = (int8_t)pl_clampi(p >= 0 ? p / 12 : -((-p + 11) / 12), -3, 3);
+    }
+    if (ui_keys() && !fx_mode()) {                   /* the keyboard: the key's notes in a dim glow, the selected step's note breathing, held keys lit */
+        for (i = 0; i < NKEYS; i++) pl_leds[NBTN + i] = LED_OFF;
+        key_glow();
         if (U.page == PG_STEP || U.page == PG_RANDOM) {   /* HOME, ARP: the note the selected step plays, breathing */
             const step_t *cs = &cur_steps()[U.cursor];
             const int k = cs->pit + 7 - keys_oct * 12;
             if (cs->on && k >= 0 && k < NKEYS) pl_leds[NBTN + k] = LED_BREATH;
         }
         for (i = 0; i < NKEYS; i++) if ((prev.keys >> i) & 1u) pl_leds[NBTN + i] = LED_ON;
+    }
+    if (scl_held && !fx_mode()) {                    /* SCL held: the key's notes dim, the sequence's root lit (its own key, else its note anywhere) */
+        int root, any = 0;
+        key_glow();
+        if (seq_root(&root)) {
+            for (i = 0; i < NKEYS; i++) if (keys_pit(i) == root) { pl_leds[NBTN + i] = LED_ON; any = 1; }
+            for (i = 0; i < NKEYS && !any; i++) if ((((keys_pit(i) - root) % 12) + 12) % 12 == 0) pl_leds[NBTN + i] = LED_ON;
+        }
     }
     if (sync_rendering()) {              /* a recording of the song: the PLAY lamp says it is still going */
         for (i = 0; i < NLEDS; i++) pl_leds[i] = LED_OFF;

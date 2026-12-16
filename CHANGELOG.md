@@ -4,6 +4,30 @@ Newest first.
 
 ## Next
 
+- **The filter TYPE knobs start at off:** off is the leftmost place on both filters (and for locks and LFOs on the type),
+  and one click right is low pass, then band, high, bell, comb, the vowels, lpg and the shelves. Songs keep their filters.
+- **A channel's key + OCT- / OCT+ changes its length** in step mode, as OCT does on TRACKS: OCT+ doubles it (the steps and their
+  locks copied into the new half), OCT- halves it and deletes nothing. A drum's key does that drum; the D key, all four.
+- **Better lines from the dice, and a techno style.** In the drum styles B, S and M now share a chord for each beat
+  (progressions of the style's own, new with every roll of everything, kept when you roll one track). The bass reads
+  the drums: on the kick (hip hop, trap, breaks, with syncopations in the gaps and a turn into the next bar), the
+  off-beats (house), rolling sixteenths between the kicks (techno), two-step syncopations that leave the snare clear
+  (garage, and a new sub in dnb); it moves with the chords and leans into the next root. Rhythms are drawn from a
+  weight for every sixteenth of the style, not from a few fixed bars. Stabs voice-lead through the chord tones and
+  sometimes ping-pong; leads follow a contour (arch, rise, fall, valley, hook) with a chord tone on every beat and
+  develop it (repeat, sequence, inversion, answer, half of it), ending on a root or fifth; acid lines repeat an
+  eight-step cell and answer it. Ghost notes, pickups, ratchets, early nudges and notes that play only 80% of the time
+  add movement. On long tracks the second page of a phrase swaps, lifts or reverses some pitches, the fourth starts
+  on the second chord, and each phrase pushes into the next. **techno** (last in the style list): a kick on every
+  beat, off-beat open hats, a clap on 2 and 4, rolling perc in odd lengths; a rolling bass, Detroit stabs, a 303, a
+  hypnotic riff.
+- **SCL held transposes the selected track's sequence:** its root (the note of its first step) is the key lit, the notes of the key around it glow dimly, and the keys follow the current step (else the root) into its octave when it leaves them; a
+  key moves the whole sequence so that the root lands there, OCT- / OCT+ shift it an octave. A tap of SCL still toggles
+  keyboard mode, now on release. Nothing moves if a note would go out of range.
+- **A playhead bar along the top** for a track over 16 steps, while it plays: the page it is on is lit and a small dark
+  mark moves along it with the playhead. The bar along the bottom still shows the page you are looking at.
+- **Keyboard mode lights fewer keys:** the notes of the key (the chosen scale, else the one found in the notes) glow dimly, and on HOME and ARP the
+  selected step's note breathes.
 - **Bass mono on the Imager's master:** knob 1, where the master had no pan, sets a crossover (OFF, then a smooth sweep from 40 to 300 Hz) below
   which the mix is mono. Only the side signal is high-passed (Linkwitz-Riley, 24 dB/octave), so the mid and the mono sum
   are untouched. Saved with the song. The width control is now called **Mid/Side**.

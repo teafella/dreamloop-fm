@@ -1,4 +1,4 @@
-# the filter types: low, band, high, bell, comb, the vowels, lpg, the shelves, off; a lock on one; kept in the song
+# the filter types: off, low, band, high, bell, comb, the vowels, lpg, the shelves; a lock on one; kept in the song
 wait 4600
 tap w1
 wait 100

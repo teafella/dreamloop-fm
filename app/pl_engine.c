@@ -1864,16 +1864,16 @@ static void env_mod(patch_t *o, int c, float v)    /* the common filter and enve
     case EM_F2RES: o->f2q = pl_clampf(o->f2q * pl_exp2f(v * 2.3f), 0.5f, 12.0f); break;
     case EM_F2ENV: o->f2oct = pl_clampf(o->f2oct + v * 6.0f, -6.0f, 6.0f); break;
     case EM_F2TYPE: {                              /* the places of its TYPE knob: the six, off */
-        const int at = step_choice(o->f2t ? o->f2t - 1 : 6, v, 7);
-        if (o->wave == PL_SYNTH || o->wave == PL_ENGINE || o->wave == PL_LXR) o->f2t = (uint8_t)(at < 6 ? at + 1 : 0);
+        const int at = step_choice(o->f2t, v, 7);          /* (off, then the six: the byte is the place) */
+        if (o->wave == PL_SYNTH || o->wave == PL_ENGINE || o->wave == PL_LXR) o->f2t = (uint8_t)at;
         break;
     }
     default: break;
     }
 }
 
-/* the filter type as the TYPE knob counts it: low, band, high, bell, comb, the five vowels, lpg, the shelves, off */
-static int vplace(const patch_t *o)
+/* the filter type as the TYPE knob counts it: off, then low, band, high, bell, comb, the five vowels, lpg, the shelves */
+static int vplace_old(const patch_t *o)
 {
     int k;
     if (o->vtype >= 5) return o->vtype - 2;
@@ -1881,8 +1881,10 @@ static int vplace(const patch_t *o)
     k = o->wave == PL_LXR ? lxr_ftype_kind(o->lx[LXR_P_FTYPE]) : o->vtype;
     return k ? k - 1 : 13;
 }
+static int vplace(const patch_t *o) { return (vplace_old(o) + 1) % 14; }
 static void vplace_set(patch_t *o, int at)
 {
+    at = (at + 13) % 14;                            /* (the places start at off) */
     static const uint8_t OF[14] = {1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0}, LXR_OF[3] = {0, 2, 1};
     const int own = o->wave == PL_SYNTH || o->wave == PL_LXR;
     o->vtype = (uint8_t)(own && (at < 3 || at > 12) ? 0 : OF[at]);

@@ -47,3 +47,18 @@ hitlog 1
 tap w9
 wait 300
 steps
+# SCL held: a key moves the whole sequence so its root lands there, OCT- / OCT+ an octave; its root key is the only one lit
+tap HOME
+wait 100
+stepv
+down SCL
+wait 100
+tap w9
+tap OCT+
+wait 100
+stepv
+tap OCT-
+tap OCT-
+up SCL
+wait 100
+stepv

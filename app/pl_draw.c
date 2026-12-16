@@ -2795,6 +2795,23 @@ static void draw_page_bar(void)
     g_fill(pg * GW / n, GH - 2, (pg + 1) * GW / n - pg * GW / n, 2, lit);
 }
 
+/* the same along the very top while it plays: where the selected track is in its sequence. The page it is on is lit, a
+ * small dark mark moves along it with the playhead; the bottom bar says which page you are looking at */
+static void draw_play_bar(void)
+{
+    const track_t *tr = &S.pat[Q.cur_slot].t[cur_lane()];
+    const int n = trk_npages(tr), len = trk_len(tr), at = Q.playing ? CH[cur_lane()].shown : -1;
+    const int lit = (SET.palette % PL_NPAL == 0) != (SET.invert != 0) ? C_INK : C_PAPER, dark = lit == C_INK ? C_PAPER : C_INK;
+    int x0, x1, mx;
+    if (n <= 1 || at < 0 || at >= len) return;
+    g_noclip();
+    g_fill(0, 0, GW, 3, dark);
+    x0 = (at / STEPS) * GW / n; x1 = (at / STEPS + 1) * GW / n;
+    g_fill(x0, 0, x1 - x0, 2, lit);
+    mx = at * GW / len;                                           /* (its step, as wide as a step on this bar) */
+    g_fill(mx, 0, pl_maxi(GW / len, 2), 2, dark);
+}
+
 static void draw_screen(void)
 {
     fx_clocks_run();
@@ -2900,4 +2917,5 @@ void ui_draw(void)
 {
     draw_screen();
     draw_page_bar();
+    draw_play_bar();
 }

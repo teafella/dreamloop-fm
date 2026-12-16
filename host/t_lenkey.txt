@@ -1,0 +1,34 @@
+# step mode: a channel's key held + OCT+ / OCT- doubles / halves that track's length (copies kept), as on TRACKS
+wait 4600
+tap HOME
+wait 100
+tap w1
+tap w5
+tap w9
+wait 100
+echo == B held, OCT+ twice
+down K
+tap OCT+
+tap OCT+
+up K
+wait 100
+syn
+echo == B held, OCT- once: 32, the steps still there
+down K
+tap OCT-
+up K
+wait 100
+syn
+echo == a drum key held: only that drum
+down S2
+tap OCT+
+up S2
+wait 100
+syn
+echo == keyboard mode: the held key is a note, no length change
+tap SCL
+down K
+tap OCT+
+up K
+wait 100
+syn

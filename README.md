@@ -33,7 +33,7 @@ Everything below is in this fork and not in upstream 2.1.1 (the full list, newes
 - **Song mode is a list** of up to 99 rows: pattern, repeats and its own mutes.
 - **Every pattern has its own mix**; sends per track and drum, and ALGORITHM as the level of whatever is picked.
 - **The dice write real music** in the styles four, break, euclid, electro, hip hop, glitch, idm, trap, clicks, dub,
-  garage, ambient, and the synth styles MELODY, MINIMAL and DRONE. EVOLVE knows B, S and M and keeps them in key.
+  garage, ambient, techno, and the synth styles MELODY, MINIMAL and DRONE. EVOLVE knows B, S and M and keeps them in key.
 - **Keyboard** on the 27 keys (tap SCL), five octaves either way, playable into the steps with REC.
 - **Launchpad / monome** grid mode over USB, with pattern, dice, undo and punch-in pads.
 - **Second core** renders part of the voices; the GLO page shows the DSP load.
@@ -76,11 +76,11 @@ keys, and the knob bar at the bottom shows what KNOB 1–4 do on the page you ar
 | SELECT | on HOME and ARP the step being edited (past the edges, the next page of the track); on TRACKS, the sound pages, MIX, IMAGER and LFO the track or drum (the master or all tracks too, where they apply); elsewhere the tempo |
 | ALGORITHM | the level of the picked track or drum; past 100, its drive. OCT- held: its delay send; OCT+ held: its reverb send |
 | PRESETS | browse the sound bank (every preset has a role: kick, snare, hat, perc, bass, synth, melody) |
-| OCT- / OCT+ | previous / next page; both together: help. Held with a step: nudge it earlier / later |
+| OCT- / OCT+ | previous / next page; both together: help. Held with a step: nudge it earlier / later. Held with a channel's key (B, S, M, D or one of D's four): doubles / halves that track's length, as on TRACKS |
 | HOME held | page overview (4 × 4): SELECT chooses, releasing HOME jumps there, or press a white key |
 | PLAY / REC | start/stop, record |
 | FX held | the white keys become the 16 punch-in effects, on any page; KNOB 4 sets the strength of the held effect |
-| SCL | keyboard mode on / off, on any page (below) |
+| SCL | tap: keyboard mode on / off, on any page (below). Held: a key moves the selected track's whole sequence so its root (the note of its first step, lit; the key's other notes glow dimly, and the keys move to its octave when it leaves them) lands on that key; OCT- / OCT+ shift it an octave |
 
 **Parameter locks.** Hold a step and turn: ALGORITHM sets its level; on Filter, ADSR, Synth and Mix pages any value, for
 that step only; PRESETS (or voice / model) gives the step another sound. A held step shows each value as it will play,
@@ -137,9 +137,17 @@ land on the nearest step with their pitch. FX held still fires punch-ins. PATTER
 
 **The dice (ARP).** Tap ARP to roll the notes of the picked track or drum; hold it for a new sound on it
 (D: all four drums; M also gets perc sounds). Styles: four, break, euclid, electro,
-hip hop, glitch, idm, trap, clicks, dub, garage, ambient, and the synth styles MELODY (a pop loop: four chords, pushing
+hip hop, glitch, idm, trap, clicks, dnb, dub, garage, footwork, ambient, techno, and the synth styles MELODY (a pop loop: four chords, pushing
 bass, a lead hook with question and answer), MINIMAL (a Reich-style phase piece) and DRONE. Rolls write by role (bass on
 B, chords or stabs on S, a melody on M, kick, snare, hat and perc on D), in one key, with sub-sequences in the style.
+In the drum styles B, S and M share one chord for each beat (the style's own progressions), and each part plays as that
+style's producers would: the bass reads the kick (locked on it for hip hop, trap and breaks; the off-beats for house;
+rolling sixteenths between the kicks for techno; two-step syncopations for garage and dnb), stabs voice-lead through
+the chords, the lead draws a contour (arch, rise, fall, valley, hook) and develops it (repeat, sequence, inversion,
+answer) ending on a root or a fifth, and the acid line repeats a cell and answers it. Ghost notes, pickups, ratchets
+and notes that only play now and then give the sequence its small movements. On a long track the pages go in phrases:
+the first, an answer (a few pitches swapped, lifted or reversed), the first again, a new one that starts on the second
+chord; each phrase ends pushing into the next.
 Hold ENV for this sound, hold a track key + ARP to humanize it. EVOLVE changes what is there and keeps it in key.
 Every pattern has its own kit: rolling on a new pattern leaves the others alone.
 
