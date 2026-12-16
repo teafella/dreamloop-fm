@@ -4,6 +4,9 @@ Newest first.
 
 ## Next
 
+- **The randomizer never sets a step's Chance:** what it used to leave to chance (ghost notes, repeats, extra hits) is now a
+  sub-sequence that plays in one of every two loops, and ratchets as before, so a roll sounds the same every time round.
+  Chance is still yours to set by hand.
 - **The Imager opens on Polar Sample;** knob 4 swaps to the Lissajous trace.
 - **Note names in the steps:** on the step pages of B, S and M the square in each step shows the note's name and octave (C4, D#3, A5 ...; pitch 0 is C4)
   as well as its height for the page's value. Drums keep the plain square.
@@ -28,7 +31,7 @@ Newest first.
   key moves the whole sequence so that the root lands there, OCT- / OCT+ shift it an octave. A tap of SCL still toggles
   keyboard mode, now on release. Nothing moves if a note would go out of range.
 - **A playhead bar along the top** while it plays: the pattern's loop (its longest track, a bar to a segment). The bar it
-  is in is lit and a small dark mark moves along it. A one-bar pattern is one segment. The bar along the bottom shows the page of the selected track you are looking at as an ink bar drawn straight over the screen, no strip behind it, with that track's own playhead: a paper dot in the bar, an ink dot outside it. A track of one page is a full bar. Theme-relative, so a dark theme shows both inverted.
+  is in is lit and a small dark mark moves along it. A one-bar pattern is one segment. The bar along the bottom shows the page of the selected track you are looking at as a thin ink strip with the page in paper (like the top bar), with that track's own playhead: an ink mark in the page, a paper dot outside it. A track of one page is a full bar. Theme-relative, so a dark theme shows both inverted.
 - **Keyboard mode lights fewer keys:** the notes of the key (the chosen scale, else the one found in the notes) glow dimly, and on HOME and ARP the
   selected step's note breathes.
 - **Bass mono on the Imager's master:** knob 1, where the master had no pan, sets a crossover (OFF, then a smooth sweep from 40 to 300 Hz) below

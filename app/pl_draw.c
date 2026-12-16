@@ -2804,12 +2804,11 @@ static void draw_page_bar(void)
 {
     const track_t *tr = &S.pat[Q.cur_slot].t[cur_lane()];
     const int n = trk_npages(tr), pg = ui_page(cur_lane()), len = trk_len(tr), at = Q.playing ? CH[cur_lane()].shown : -1;
-    g_noclip();                                      /* (the opposite of the top bar, and no strip of its own: only the page you are on in ink and the playhead's dot, over what is drawn there) */
-    g_fill(pg * GW / n, GH - 2, (pg + 1) * GW / n - pg * GW / n, 2, C_INK);
-    if (Q.playing && at >= 0 && at < len) {          /* the track's playhead: a paper dot in the ink page, an ink one outside it */
-        const int mx = at * GW / len;
-        g_fill(mx, GH - 2, pl_maxi(GW / len, 2), 2, at / STEPS == pg ? C_PAPER : C_INK);
-    }
+    g_noclip();                                      /* (like the top bar: ink strip, the page you are on in paper; two rows thin) */
+    g_fill(0, GH - 2, GW, 2, C_INK);
+    g_fill(pg * GW / n, GH - 2, (pg + 1) * GW / n - pg * GW / n, 2, C_PAPER);
+    if (Q.playing && at >= 0 && at < len)            /* the track's playhead: an ink mark in the page, a paper dot on the strip outside it */
+        g_fill(at * GW / len, GH - 2, pl_maxi(GW / len, 2), 2, at / STEPS == pg ? C_INK : C_PAPER);
 }
 
 /* the same along the very top while it plays: where the pattern is in its loop (its longest track round, a bar to a segment).

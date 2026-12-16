@@ -836,10 +836,13 @@ static int bass_pit(int sc, int s, int last, int octp)
 }
 
 /* the bass's ghost notes and pickups are soft, the first note and the accents are not, and every hit knows its place */
+/* a step that plays in only one of two loops (a sub-sequence): the answer to a coin toss, but the same every time round */
+static void alt2(step_t *x) { x->met = 2; x->mph = (int8_t)rnd(1, 2); }
+
 static void ghost(track_t *tr, int s, int pit)
 {
     syn_put(tr, s, pit, 2, 0);
-    tr->s0[s].prob = (int8_t)rnd(55, 85);
+    alt2(&tr->s0[s]);
 }
 
 /* the lead: a contour's height (in degrees) at note i of n */
@@ -909,7 +912,7 @@ static int lead_line(track_t *tr, const srecipe_t *r, const gfeel_t *f)
         else tg = cn_pick(sc, -1, 9, tg, -99, -99, chord_at(at), at % 4 == 0);
         prev2 = prev; prev = tg;
         syn_put(tr, at, o + gp(sc, tg), at % 4 == 0 ? 6 : 5, 0);
-        if (xf == 0 && i && rnd(0, 2) == 0) tr->s0[at].prob = 85;     /* the repeat is not always the same */
+        if (xf == 0 && i && rnd(0, 2) == 0) alt2(&tr->s0[at]);     /* the repeat is not always the same */
         ch = at;
     }
     {                                             /* the end: home (the root, an octave off) or the fifth, nearest to where it was */
@@ -954,7 +957,7 @@ static int stab_line(track_t *tr, const srecipe_t *r, const gfeel_t *f)
         prev = d;
         syn_put(tr, s, o + gp(sc, d), s % 4 == 0 ? 7 : 6, s == 0 || rnd(0, 3) == 0);
         if (pp) tr->s0[s].pan = (int8_t)(nth & 1 ? 2 : -2);
-        if (nth && rnd(0, 5) == 0) tr->s0[s].prob = 80;
+        if (nth && rnd(0, 5) == 0) alt2(&tr->s0[s]);
         nth++; lasts = s;
     }
     if (lasts >= 12 && rnd(0, 2) == 0) tr->s0[lasts].pit = (int8_t)(o + gp(sc, chord_at(lasts) + 6));   /* a colour */
@@ -988,7 +991,7 @@ static int acid_line(track_t *tr, const srecipe_t *r)
             if (nn == -99) continue;
             if (chord_at(at) != 0) nn += gp(sc, broot(chord_at(at)));        /* the riff goes where the chord goes */
             syn_put(tr, at, o + nn, a ? 8 : rnd(0, 2) == 0 ? 6 : 5, a);
-            if (!a && rnd(0, 7) == 0) tr->s0[at].prob = 85;
+            if (!a && rnd(0, 7) == 0) alt2(&tr->s0[at]);
         }
     tr->s0[0].pit = (int8_t)o;
     return STEPS;
@@ -1017,7 +1020,7 @@ static int bass_line(track_t *tr, const srecipe_t *r)
         if (rnd(0, 2) == 0) { const int q = rnd(1, 3); for (s = 4 * q; s < 4 * q + 4; s++) h[s] = 0; }   /* a beat of air */
         for (s = 0; s < STEPS; s++) if (h[s]) {
             syn_put(tr, s, o + bass_pit(sc, s, s % 4 == 3, s % 4 == 3 ? 4 : 1), s % 4 == 2 ? 6 : 4, s % 4 == 2 && rnd(0, 7) == 0);
-            if (s % 4 != 2 && rnd(0, 3) == 0) tr->s0[s].prob = 80;
+            if (s % 4 != 2 && rnd(0, 3) == 0) alt2(&tr->s0[s]);
         }
         break;
     case R_SKIP:                                 /* the two-step: syncopated, the snare's beats left clear */
@@ -1165,7 +1168,7 @@ static void t_melody(track_t *tr, int t)
             tput(tr, t, s, deg(sc, cell[s]) + lift + (shape == 2 && s % 2 == 0 && rnd(0, 1) ? -12 : 0), s == 0 ? 7 : (s % 4 == 0 ? 6 : 5), (s % 2) ? 2 : -2);
             tr->s0[s].bnd = (int8_t)rnd(2, 5);
             if (rnd(0, 19) == 0) tr->s0[s].rat = 2;
-            if (rnd(0, 6) == 0) tr->s0[s].prob = 75;
+            if (rnd(0, 6) == 0) alt2(&tr->s0[s]);
             if (s && tr->s0[s].pit <= 19 && rnd(0, 7) == 0) { tr->s0[s].pit = (int8_t)(tr->s0[s].pit + 12); tr->s0[s].met = 2; tr->s0[s].mph = 1; }
         }
         tr->len = (uint8_t)len;
@@ -1277,7 +1280,7 @@ static void t_drone(track_t *tr, int t)
             int at = rnd(0, len - 1);
             if (tr->s0[at].on) continue;
             dput(tr, t, at, deg(sc, 2 * rnd(0, 3)) + 12, 3, rnd(-3, 3), 4, rnd(0, 3));
-            tr->s0[at].prob = 70;
+            alt2(&tr->s0[at]);
         }
         break;
     }
@@ -1394,7 +1397,7 @@ static void sub_roll(int lane, const char *style)
         const step_t *x = &tr->s0[s];
         if (!x->on) continue;
         if (first) { first = 0; continue; }
-        if (x->met > 1 || x->prob < 100 || (role == 0 && s % 4 == 0) || (role == 1 && (s == 4 || s == 12))) continue;
+        if (x->met > 1 || (role == 0 && s % 4 == 0) || (role == 1 && (s == 4 || s == 12))) continue;
         el[ne++] = s;
     }
     for (s = 0; s < ne; s++)
@@ -1634,8 +1637,7 @@ static void roll_drum(int i)                    /* i: the role, 0 kick 1 snare 2
             if (w <= 2 && rndf() < st->vary) {             /* only every 2nd loop */
                 x.met = 2; x.mph = 2;
             } else if (st->chance > 0.0f && w <= 4 && rndf() < st->chance) {
-                static const int8_t CH3[3] = {30, 50, 70};
-                x.prob = CH3[rnd(0, 2)];
+                x.met = 2; x.mph = (int8_t)rnd(1, 2);                 /* (a sub-sequence, never a chance) */
             }
             if (lvl) x.vol = (int8_t)pl_clampi(x.vol + lvl, 1, 8);
             if (st->rat_p > 0.0f && st->rat_on[i] && s > 1 && rndf() < st->rat_p * (i == 0 ? 0.4f : 1.0f))
