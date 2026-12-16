@@ -40,9 +40,9 @@ static uint32_t undo_at;
 static const char *const PAGE_NAMES[NPAGES] = {
     "STEP", "TRACKS", "FILTER 1", "ENV 1", "FILTER 2", "ENV 2", "SYNTH", "RANDOM", "PUNCH-IN", "DELAY", "REVERB", "COMPRESSOR", "MIX", "PATTERNS", "SONG",
     "LIBRARY", "SETUP", "LFO 1", "LFO 2", "SPECTRUM", "IMAGER"};
-static uint8_t imager_polar;                         /* IMAGER: knob 4 swaps Lissajous and Polar Sample */
+static uint8_t imager_liss;                          /* IMAGER: knob 4 swaps Polar Sample (the first view) and Lissajous */
 static uint32_t imager_turned;
-int ui_scope_view(void) { return U.page != PG_GONIO ? SV_SPECTRUM : imager_polar ? SV_POLAR : SV_GONIO; }
+int ui_scope_view(void) { return U.page != PG_GONIO ? SV_SPECTRUM : imager_liss ? SV_GONIO : SV_POLAR; }
 static int8_t lfo_set PL_POOL;                       /* LFO: which of the two on each (0, 1): the LFO key swaps them */
 int ui_lfo_set(void) { return lfo_set; }
 const char *page_name(int p)
@@ -1041,7 +1041,7 @@ static void gonio_turn(int k, int d)
     if (k == 3) {                                    /* one flick, one swap */
         if (now_ms - imager_turned < 180u) return;
         imager_turned = now_ms;
-        imager_polar ^= 1;
+        imager_liss ^= 1;
         U.full_redraw = 1;
         return;
     }

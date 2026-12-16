@@ -4,6 +4,9 @@ Newest first.
 
 ## Next
 
+- **The Imager opens on Polar Sample;** knob 4 swaps to the Lissajous trace.
+- **Note names in the steps:** on the step pages of B, S and M the square in each step shows the note's name and octave (C4, D#3, A5 ...; pitch 0 is C4)
+  as well as its height for the page's value. Drums keep the plain square.
 - **The filter TYPE knobs start at off:** off is the leftmost place on both filters (and for locks and LFOs on the type),
   and one click right is low pass, then band, high, bell, comb, the vowels, lpg and the shelves. Songs keep their filters.
 - **A channel's key + OCT- / OCT+ changes its length** in step mode, as OCT does on TRACKS: OCT+ doubles it (the steps and their
@@ -24,8 +27,8 @@ Newest first.
 - **SCL held transposes the selected track's sequence:** its root (the note of its first step) is the key lit, the notes of the key around it glow dimly, and the keys follow the current step (else the root) into its octave when it leaves them; a
   key moves the whole sequence so that the root lands there, OCT- / OCT+ shift it an octave. A tap of SCL still toggles
   keyboard mode, now on release. Nothing moves if a note would go out of range.
-- **A playhead bar along the top** for a track over 16 steps, while it plays: the page it is on is lit and a small dark
-  mark moves along it with the playhead. The bar along the bottom still shows the page you are looking at.
+- **A playhead bar along the top** while it plays: the pattern's loop (its longest track, a bar to a segment). The bar it
+  is in is lit and a small dark mark moves along it. A one-bar pattern is one segment. The bar along the bottom shows the page of the selected track you are looking at as an ink bar drawn straight over the screen, no strip behind it, with that track's own playhead: a paper dot in the bar, an ink dot outside it. A track of one page is a full bar. Theme-relative, so a dark theme shows both inverted.
 - **Keyboard mode lights fewer keys:** the notes of the key (the chosen scale, else the one found in the notes) glow dimly, and on HOME and ARP the
   selected step's note breathes.
 - **Bass mono on the Imager's master:** knob 1, where the master had no pan, sets a crossover (OFF, then a smooth sweep from 40 to 300 Hz) below

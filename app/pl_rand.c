@@ -1434,14 +1434,13 @@ static void gen_one(int lane)            /* a bar (or a shorter figure) on the f
 
 /* the answer to a page: a few of its notes changed, nothing out of the key (dropped, repeated, an octave) */
 /* the answer to a page of a synth line: the notes stay, their pitches are changed among themselves (so nothing
- * leaves the key): two swapped, the last ones lifted into the next phrase, the second half in another octave,
- * a pickup into a note, the end of the line backwards */
+ * leaves the key): two swapped, the last ones lifted into the next phrase, the second half in another octave */
 static void vary_synth(step_t *p)
 {
     int idx[STEPS], n = 0, s, a, b, k;
     for (s = 0; s < STEPS; s++) if (p[s].on) idx[n++] = s;
     if (n < 2) return;
-    switch (rnd(0, 4)) {
+    switch (rnd(0, 2)) {
     case 0:
         a = idx[rnd(0, n - 1)]; b = idx[rnd(0, n - 1)];
         k = p[a].pit; p[a].pit = p[b].pit; p[b].pit = (int8_t)k;
@@ -1450,7 +1449,7 @@ static void vary_synth(step_t *p)
         for (k = n - 2; k < n; k++) if (p[idx[k]].pit + 12 <= PIT_HI) { p[idx[k]].pit = (int8_t)(p[idx[k]].pit + 12); p[idx[k]].vol = (int8_t)pl_mini(p[idx[k]].vol + 1, 8); }
         p[idx[n - 1]].rat = 2;
         break;
-    case 2: {
+    default: {
         const int up = rnd(0, 1);
         for (k = 0; k < n; k++) if (idx[k] >= 8) {
             const int x = p[idx[k]].pit + (up ? 12 : -12);
@@ -1458,17 +1457,6 @@ static void vary_synth(step_t *p)
         }
         break;
     }
-    case 3:
-        k = rnd(1, n - 1);
-        if (idx[k] > 0 && !p[idx[k] - 1].on) {
-            p[idx[k] - 1] = p[idx[k]];
-            p[idx[k] - 1].vol = 3; p[idx[k] - 1].prob = 80; p[idx[k] - 1].len = 2;
-            p[idx[k] - 1].met = 1; p[idx[k] - 1].mph = 0;
-        }
-        break;
-    default:
-        for (a = n > 4 ? n - 4 : 0, b = n - 1; a < b; a++, b--) { k = p[idx[a]].pit; p[idx[a]].pit = p[idx[b]].pit; p[idx[b]].pit = (int8_t)k; }
-        break;
     }
 }
 

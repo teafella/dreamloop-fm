@@ -1247,6 +1247,19 @@ static void stripes_running(int x, int y, int w, int h)   /* the hazard band, mo
             if (((c + r + ph) / 3) % 2 == 0) g_pixel(x + c, y + r, C_INK);
 }
 
+/* ---- a note's name in the step's square: the letter, and a sharp sign drawn as one (the font's # reads as an H) */
+static int note_name_w(const char *nm) { return nm[1] == '#' ? 22 : 14; }
+static void note_name(const char *nm, int pit, int x, int y)   /* (the octave: pitch 0 is C4) */
+{
+    const int sharp = nm[1] == '#';
+    const char oc = (char)('0' + pl_clampi((pit + 48) / 12, 0, 9)), s[4] = {nm[0], sharp ? ' ' : oc, sharp ? oc : 0, 0};
+    g_caps(s, x, y, 2, C_INK);                       /* (a sharp leaves a gap for its sign, drawn here) */
+    if (sharp) {
+        g_fill(x + 10, y, 1, 7, C_INK); g_fill(x + 12, y, 1, 7, C_INK);
+        g_fill(x + 9, y + 2, 5, 1, C_INK); g_fill(x + 9, y + 4, 5, 1, C_INK);
+    }
+}
+
 /* ---- the step pages: one cell per step of the current track */
 static void draw_cell(int s, const track_t *tr, int head, int silent)
 {
@@ -1271,16 +1284,19 @@ static void draw_cell(int s, const track_t *tr, int head, int silent)
         g_notch(x - pu, y - pu, CW + 2 * pu, 8 + pu, -1);
         {   /* the page's value: a paper square that travels up (pitch: from the middle up or down) */
             const int sh = st->met > 1 ? 11 : 0;       /* (a sub-sequence takes the bottom of the square) */
+            const char *nm = cur_lane() < TRK_PERC ? NOTE_NAMES[((st->pit % 12) + 12) % 12] : 0;   /* a synth's step: the note's name in it */
+            const int bh = nm ? 13 : 8, bw = nm ? pl_maxi(note_name_w(nm) + 4, 8) : 8;
             int my = bi ? y + (CHT - sh) / 2 - 4 - (int)(f * ((CHT - sh) / 2 - 8))
-                        : y + CHT - sh - 13 - (int)(f * (CHT - sh - 21) + 0.5f);
+                        : y + CHT - sh - 5 - bh - (int)(f * (CHT - sh - 13 - bh) + 0.5f);
             if (dt < 500u) {                           /* the square dips on the hit and springs back */
                 float k = (float)dt / 1000.0f;
                 my += (int)(4.0f * hit_lv[s] * pl_expf(-k / 0.09f) * pl_cosf(k * 6.2832f * 7.0f) + 0.5f);
             }
             /* sideways: a nudged note, early to the left, late to the right (3..12 px) */
             const int nx = st->dly ? (st->dly < 0 ? -1 : 1) * (2 + (st->dly < 0 ? -st->dly : st->dly) * 3 / 2) : 0;
-            int mx = x + CW / 2 - 4 + nx;
-            g_fill(mx, my, 8, 8, C_PAPER);
+            int mx = x + CW / 2 - bw / 2 + nx;
+            g_fill(mx, my, bw, bh, C_PAPER);
+            if (nm) note_name(nm, st->pit, mx + (bw - note_name_w(nm)) / 2, my + 2);
         }
         if (st->prob < 100) {                          /* chance: a meter up the left edge */
             int mh = (CHT - 18) * st->prob / 100;
@@ -2786,30 +2802,31 @@ static void draw_scope_page(void)
  * palette, plain or inverted, so it stands out from the screen's edge; a dark line above it parts it from the page */
 static void draw_page_bar(void)
 {
-    const int n = trk_npages(&S.pat[Q.cur_slot].t[cur_lane()]), pg = ui_page(cur_lane());
-    /* NIGHT's first colour is its light one, the others' their second (pl_platform.h) */
-    const int lit = (SET.palette % PL_NPAL == 0) != (SET.invert != 0) ? C_INK : C_PAPER;
-    if (n <= 1) return;
-    g_noclip();
-    g_fill(0, GH - 3, GW, 3, lit == C_INK ? C_PAPER : C_INK);
-    g_fill(pg * GW / n, GH - 2, (pg + 1) * GW / n - pg * GW / n, 2, lit);
+    const track_t *tr = &S.pat[Q.cur_slot].t[cur_lane()];
+    const int n = trk_npages(tr), pg = ui_page(cur_lane()), len = trk_len(tr), at = Q.playing ? CH[cur_lane()].shown : -1;
+    g_noclip();                                      /* (the opposite of the top bar, and no strip of its own: only the page you are on in ink and the playhead's dot, over what is drawn there) */
+    g_fill(pg * GW / n, GH - 2, (pg + 1) * GW / n - pg * GW / n, 2, C_INK);
+    if (Q.playing && at >= 0 && at < len) {          /* the track's playhead: a paper dot in the ink page, an ink one outside it */
+        const int mx = at * GW / len;
+        g_fill(mx, GH - 2, pl_maxi(GW / len, 2), 2, at / STEPS == pg ? C_PAPER : C_INK);
+    }
 }
 
-/* the same along the very top while it plays: where the selected track is in its sequence. The page it is on is lit, a
- * small dark mark moves along it with the playhead; the bottom bar says which page you are looking at */
+/* the same along the very top while it plays: where the pattern is in its loop (its longest track round, a bar to a segment).
+ * The bar it is in is lit, a small dark mark moves along it; the bottom bar says which page you are looking at */
 static void draw_play_bar(void)
 {
-    const track_t *tr = &S.pat[Q.cur_slot].t[cur_lane()];
-    const int n = trk_npages(tr), len = trk_len(tr), at = Q.playing ? CH[cur_lane()].shown : -1;
-    const int lit = (SET.palette % PL_NPAL == 0) != (SET.invert != 0) ? C_INK : C_PAPER, dark = lit == C_INK ? C_PAPER : C_INK;
-    int x0, x1, mx;
-    if (n <= 1 || at < 0 || at >= len) return;
+    const int bars = pattern_bars(&S.pat[Q.cur_slot]), total = bars * STEPS;
+    const int lit = C_PAPER, dark = C_INK;           /* (the theme's paper on its ink: light on dark on a light theme, so dark on light on a dark one) */
+    int at, x0, x1, mx;
+    if (!Q.playing) return;
+    at = (int)((Q.tick_count - Q.pat_tick + (uint32_t)total - 1) % (uint32_t)total);   /* (the tick that is sounding) */
     g_noclip();
     g_fill(0, 0, GW, 3, dark);
-    x0 = (at / STEPS) * GW / n; x1 = (at / STEPS + 1) * GW / n;
+    x0 = (at / STEPS) * GW / bars; x1 = (at / STEPS + 1) * GW / bars;
     g_fill(x0, 0, x1 - x0, 2, lit);
-    mx = at * GW / len;                                           /* (its step, as wide as a step on this bar) */
-    g_fill(mx, 0, pl_maxi(GW / len, 2), 2, dark);
+    mx = at * GW / total;                                         /* (its sixteenth, as wide as one on this bar) */
+    g_fill(mx, 0, pl_maxi(GW / total, 2), 2, dark);
 }
 
 static void draw_screen(void)
