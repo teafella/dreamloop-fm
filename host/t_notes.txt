@@ -25,6 +25,9 @@ stepv
 echo --- SETUP, K held, KNOB 4 down to OFF, then channel 1
 tap GLO
 tap GLO
+tap GLO
+tap GLO
+tap GLO
 shot setup_notes
 down K
 turn K4 -20

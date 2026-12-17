@@ -30,6 +30,9 @@ wait 100
 up EDIT
 turn K1 1
 wait 300
+shot v_wave
+turn K1 1
+wait 300
 shot v_lxr
 tap EDIT
 wait 150

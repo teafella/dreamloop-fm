@@ -226,10 +226,10 @@ static void scene8(int fx, float b)
 static void compose(void)
 {
     step_t buf[STEPS];
-    const step_t *s = page_read(&S.pat[Q.cur_slot].t[cur_lane()], ui_page(cur_lane()), buf);
+    const step_t *s = page_read(&TRK(cur_lane()), ui_page(cur_lane()), buf);
     int i, head = Q.playing ? CH[cur_lane()].shown - ui_base(cur_lane()) : -1, scene = 0;
     pl_memset(lp_want, 0, sizeof lp_want);
-    const int len = trk_len(&S.pat[Q.cur_slot].t[cur_lane()]) - ui_base(cur_lane());   /* of the page shown */
+    const int len = trk_len(&TRK(cur_lane())) - ui_base(cur_lane());   /* of the page shown */
     for (i = 0; i < 16; i++) {                       /* the steps; past the track's end dimmer; a track pad held: its length */
         uint32_t c = s[i].on ? TRACK_RGB[Q.cur] : (i % 4 == 0 ? rgb(9, 9, 9) : 0u);
         if (i >= len) c = s[i].on ? dim(TRACK_RGB[Q.cur], 1, 6) : 0u;
@@ -439,6 +439,17 @@ void grid_event(uint8_t status, uint8_t d1, uint8_t d2)
     if ((d1 == LP_UNDO || d1 == LP_REDO) && on) { ui_grid_undo(d1 == LP_REDO); lp_undo_flash[d1 == LP_REDO] = 4; }
 }
 
+static int lights_next(void)                     /* the flashes run down, the lights are drawn; returns the room to send */
+{
+    int i;
+    for (i = 0; i < NTRK; i++) if (lp_hit[i]) lp_hit[i]--;
+    if (lp_kit_flash) lp_kit_flash--;
+    if (lp_pdice_flash) lp_pdice_flash--;
+    for (i = 0; i < 2; i++) if (lp_undo_flash[i]) lp_undo_flash[i]--;
+    compose();
+    return plat_grid_room() - 4;
+}
+
 void grid_pump(void)
 {
     static const uint8_t PROG[9] = {0xF0, 0x00, 0x20, 0x29, 0x02, 0x0D, 0x0E, 0x01, 0xF7};
@@ -476,12 +487,7 @@ void grid_pump(void)
         if (!lp_prog) { pl_memset(lp_led, 0xFF, sizeof lp_led); pl_memset(lp_amt_held, 0, sizeof lp_amt_held); lp_prog = 1; }
         if (!cc) return;
         if (cc != cols) { cols = cc; pl_memset(lp_led, 0xFF, sizeof lp_led); }
-        for (i = 0; i < NTRK; i++) if (lp_hit[i]) lp_hit[i]--;
-        if (lp_kit_flash) lp_kit_flash--;
-    if (lp_pdice_flash) lp_pdice_flash--;
-        for (i = 0; i < 2; i++) if (lp_undo_flash[i]) lp_undo_flash[i]--;
-        compose();
-        room = plat_grid_room() - 4;
+        room = lights_next();
         for (i = 11; i <= 99 && room > 0 && sent < 24; i++) {
             uint32_t w = lp_want[i];
             int x, y;
@@ -510,12 +516,7 @@ void grid_pump(void)
         lp_prog = 1;
         return;
     }
-    for (i = 0; i < NTRK; i++) if (lp_hit[i]) lp_hit[i]--;
-    if (lp_kit_flash) lp_kit_flash--;
-    if (lp_pdice_flash) lp_pdice_flash--;
-    for (i = 0; i < 2; i++) if (lp_undo_flash[i]) lp_undo_flash[i]--;
-    compose();
-    room = plat_grid_room() - 4;
+    room = lights_next();
     for (;;) {
         sx[0] = 0xF0; sx[1] = 0x00; sx[2] = 0x20; sx[3] = 0x29; sx[4] = 0x02; sx[5] = DEVID[plat_grid_model() % 3]; sx[6] = 0x03;
         for (i = 11, n = 0; i <= 99 && n < 12; i++) {

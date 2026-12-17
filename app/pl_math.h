@@ -6,6 +6,15 @@
 #ifndef PL_MATH_H
 #define PL_MATH_H
 #include <stdint.h>
+/* the small helpers: inline in the audio's units; the others (which call them anyway: no inlining there) share
+ * one copy of each, for flash (tools/build.py PL_SHARE) */
+#ifndef PL_FN
+#ifdef PL_SHARE
+#define PL_FN __attribute__((weak, noinline))
+#else
+#define PL_FN static inline
+#endif
+#endif
 
 #define PL_PI 3.14159265f
 #define PL_TWO_PI 6.28318531f
@@ -15,22 +24,22 @@ static inline float pl_minf(float a, float b) { return a < b ? a : b; }
 static inline float pl_maxf(float a, float b) { return a > b ? a : b; }
 static inline int pl_mini(int a, int b) { return a < b ? a : b; }
 static inline int pl_maxi(int a, int b) { return a > b ? a : b; }
-static inline float pl_clampf(float v, float lo, float hi)
+PL_FN float pl_clampf(float v, float lo, float hi)
 {
     if (!(v >= lo)) v = lo;              /* also catches NaN */
     return v > hi ? hi : v;
 }
-static inline int pl_clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+PL_FN int pl_clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 /* floor for the ranges used here (|x| < 2^31) */
-static inline float pl_floorf(float x)
+PL_FN float pl_floorf(float x)
 {
     int32_t i = (int32_t)x;
     float f = (float)i;
     return f > x ? f - 1.0f : f;
 }
 
-static inline float pl_wrap01(float x)
+PL_FN float pl_wrap01(float x)
 {
     x -= (float)(int32_t)x;
     if (x < 0.0f) x += 1.0f;
@@ -59,7 +68,7 @@ static inline float pl_ftanh(float x)
 
 /* 2^x: rounded to the nearest integer, the rest (-0.5..0.5) by a degree-6 series: ~2e-7 relative.
  * Envelope coefficients are raised to the power of every sample, so they must be this exact. */
-static inline float pl_exp2f(float x)
+PL_FN float pl_exp2f(float x)
 {
     union { float f; uint32_t i; } u;
     int32_t n;
@@ -74,7 +83,7 @@ static inline float pl_exp2f(float x)
 }
 
 /* log2(x) for x > 0, ~1e-4 */
-static inline float pl_log2f(float x)
+PL_FN float pl_log2f(float x)
 {
     union { float f; uint32_t i; } u;
     float e, m, t;
@@ -151,7 +160,7 @@ static inline float pl_lerplog(float a, float b, float t)   /* for times and fre
 
 /* xorshift32 shared PRNG (the UI and the randomizer use their own) */
 typedef struct { uint32_t s; } pl_rng_t;
-static inline uint32_t pl_rng_next(pl_rng_t *r)
+PL_FN uint32_t pl_rng_next(pl_rng_t *r)
 {
     uint32_t x = r->s;
     x ^= x << 13;
@@ -160,7 +169,7 @@ static inline uint32_t pl_rng_next(pl_rng_t *r)
     r->s = x ? x : 0x9E3779B9u;
     return r->s;
 }
-static inline int pl_rng_range(pl_rng_t *r, int lo, int hi)      /* lo..hi inclusive */
+PL_FN int pl_rng_range(pl_rng_t *r, int lo, int hi)      /* lo..hi inclusive */
 {
     uint32_t span = (uint32_t)(hi - lo + 1);
     if (hi <= lo) return lo;

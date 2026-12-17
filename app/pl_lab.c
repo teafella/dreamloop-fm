@@ -2,6 +2,7 @@
  * PlayLoop FM: the sound lab. A sound is a recipe of 18 numbers the engine reads on every hit;
  * the shape (tune, decay, tone, morph target) sits on top of it per sound slot. */
 #include "pl_app.h"
+#include "pl_ui.h"
 #include "pl_port.h"
 #include "pl_gfx.h"
 #include "pl_env.h"
@@ -81,9 +82,17 @@ static int engine_list(const float *p, uint8_t *out)
         if (!knob_used(p, i) || i == 1 || i == attack_knob(m) || env_or_filter(m, i) || (m == HORT_ACID && i >= 2 && i <= 4)) continue;
         out[n++] = (uint8_t)(i + 2);
     }
+    if (m == HORT_WTAB && n == 11) {               /* WAVE reads in sections: osc 1, then sub and unison, then osc 2 and its modulation */
+        static const uint8_t W[11] = {0, 2, 3, 4, 7, 11, 10, 5, 6, 9, 8};
+        uint8_t t[11];
+        for (i = 0; i < 11; i++) t[i] = (uint8_t)(W[i] + 2);
+        for (i = 0; i < 11; i++) out[i] = t[i];
+    }
     return n;
 }
-static int engine_pages(const float *p) { uint8_t ks[HORT_NKNOB]; return (2 + engine_list(p, ks) + 3) / 4; }
+/* WAVE is the only model of its VOICE: no MODEL knob, the page starts with VOICE and goes straight on to its own */
+static int one_model(const float *p) { return hort_cat_n(hort_cat(lab_model(p))) == 1; }
+static int engine_pages(const float *p) { uint8_t ks[HORT_NKNOB]; return ((one_model(p) ? 1 : 2) + engine_list(p, ks) + 3) / 4; }
 /* an LXR voice's values are not places of the 18: the editor numbers them from LK_LXR (a setting). Its pages: the
  * voice's own (pl_lxr.c), OUT. */
 static const float *peek_p;
@@ -119,6 +128,7 @@ int lab_col(int ch, int snd, int col, int i)
         uint8_t ks[HORT_NKNOB];
         const int n = engine_list(p, ks);
         k = col * 4 + i;
+        if (one_model(p)) return k == 0 ? 0 : k - 1 < n ? ks[k - 1] : 255;
         return k < 2 ? k : k - 2 < n ? ks[k - 2] : 255;
     }
 }
@@ -156,7 +166,7 @@ const labp_t *lab_row(const float *p, int k)
     erow.k = (uint8_t)k;
     erow.name = k == 1 ? "MODEL" : d->label;
     erow.info = "";
-    erow.list = k > 1 && d->fmt == HF_ENUM ? d->names : 0;
+    erow.list = k > 1 && d->fmt == HF_ENUM ? hort_knob_names(m, k - 2) : 0;
     erow.nlist = erow.list ? (uint8_t)(d->max + 1) : 0;
     erow.lo = k == 1 ? 0.0f : (float)d->min;
     erow.hi = k == 1 ? (float)(HORT_NMODEL - 1) : (float)d->max;
@@ -199,6 +209,9 @@ static int engine_first(int fam, int model);
 static int engine_cat_first(int fam, int cat);
 /* what a slot is for: B S M by track (kick, snare, hat families, as they came), D by part */
 static int role_of(int ch, int snd) { return ch == TRK_PERC ? snd & 3 : ch; }
+/* WAVE (dm_wtab.c) is for the tonal tracks B S M: a drum slot is never offered it (VOICE, the preset knob, the locks) */
+static int wave_sound(const float *p) { return lab_engine(p) && lab_model(p) == HORT_WTAB; }
+static int voice_ok(int ch, int v) { return !(ch == TRK_PERC && v == 4 + HCAT_WAVE); }
 
 /* another engine: its first preset, or its own defaults under its name; this sound's output stage stays */
 static void load_model(int ch, int snd, int m)
@@ -315,7 +328,8 @@ void lab_set(int ch, int snd, int k, int d)
     float before = p[k];
     if (k == 0) {                                  /* the voice: a drum's wave, a synth (2.2), an engine category */
         int was = lab_voice(p), to = pl_clampi(was + d, 0, NVOICES - 1);
-        if (to == was) return;
+        if (!voice_ok(ch, to)) to = pl_clampi(to + (d > 0 ? 1 : -1), 0, NVOICES - 1);
+        if (to == was || !voice_ok(ch, to)) return;
         if (to == NVOICES - 1) {                   /* LXR: the first drum of the kind the track and slot want */
             static const uint8_t GROUP[NTRK][4] = {{LXRG_BD, LXRG_BD, LXRG_BD, LXRG_BD}, {LXRG_SD, LXRG_SD, LXRG_SD, LXRG_SD},
                                                    {LXRG_CH, LXRG_OH, LXRG_CY, LXRG_CH}, {LXRG_BD, LXRG_SD, LXRG_CH, LXRG_D2}};   /* (D: by part) */
@@ -354,7 +368,6 @@ void lab_set(int ch, int snd, int k, int d)
         }
     } else {
         float x = p[k];
-        if (k == 15 && x <= 0.0f) x = 1000.0f;     /* an eq that was off starts in the middle */
         p[k] = step_val(spec(row, p), x, d);
     }
     if (p[k] != before) lab_changed(ch, snd);
@@ -399,7 +412,6 @@ void lab_text(int ch, int snd, int k, char *buf, int cap)
     if (sp->fmt == 9) { g_fmt(buf, cap, "%d", (int)(x < 0 ? x - 0.5f : x + 0.5f)); return; }
     if (sp->fmt == 11) { g_fmt(buf, cap, "%d%%", (int)(x * 100.0f / sp->hi + 0.5f)); return; }
     if (row->list) { pl_strncpy(buf, row->list[pl_clampi((int)(x + 0.5f), 0, row->nlist - 1)], (size_t)cap); return; }
-    if (k == 15 && p[16] == 0.0f) { pl_strncpy(buf, "off", (size_t)cap); return; }
     switch (sp->fmt) {
     case 0: fmt_hz(buf, cap, x); break;
     case 1: fmt_ms(buf, cap, x); break;
@@ -413,11 +425,10 @@ void lab_text(int ch, int snd, int k, char *buf, int cap)
         else g_fmt(buf, cap, "%+ddb", (int)(x < 0 ? x - 0.5f : x + 0.5f));
         break;
     case 7: {                                      /* a note: C3, F#2 (and the cents when it is off the keys) */
-        static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
         float m = 69.0f + 12.0f * pl_log2f(x / 440.0f);
         int n = (int)pl_floorf(m + 0.5f), c = (int)pl_floorf((m - (float)n) * 100.0f + 0.5f);
-        if (c) g_fmt(buf, cap, "%s%d%+d", NN[(n % 12 + 12) % 12], n / 12 - 1, c);
-        else g_fmt(buf, cap, "%s%d", NN[(n % 12 + 12) % 12], n / 12 - 1);
+        if (c) g_fmt(buf, cap, "%s%d%+d", NOTE_NAMES[(n % 12 + 12) % 12], n / 12 - 1, c);
+        else g_fmt(buf, cap, "%s%d", NOTE_NAMES[(n % 12 + 12) % 12], n / 12 - 1);
         break;
     }
     case 8: {                                      /* signed, one decimal: +2.5 */
@@ -572,7 +583,7 @@ void lab_source(const sound_t *v, char *buf, int cap)
 }
 
 /* the presets of a role by where they come from: classic, the four engine categories, LXR */
-#define NSRC 6
+#define NSRC (2 + HORT_NCAT)
 static int src_of(int i) { return lab_engine(lab_f(i).p) ? 1 + hort_cat(lab_model(lab_f(i).p)) : 0; }
 /* how many of a role come from src; at >= 0: *out the at-th of them, a place in the list */
 static int src_list(int role, int src, int at, int *out)
@@ -613,7 +624,8 @@ int lab_browse(int ch, int snd, int dir)
 {
     int n = list_len(), i = list_find(&KIT(ch, snd));
     if (i < 0) i = lab_first(role_of(ch, snd)) - (dir > 0 ? 1 : 0);
-    i = ((i + dir) % n + n) % n;
+    do i = ((i + dir) % n + n) % n;
+    while (ch == TRK_PERC && wave_sound(list_get(i, 0, 0).p));
     KIT(ch, snd) = list_get(i, 0, 0);
     morph_fit(ch, snd);
     kit_send(ch, snd);
@@ -862,7 +874,7 @@ int lab_lock_target(const float *p, int k)
         if (k >= 14) return DRUM[k];
         if (i == 0) return LKT_PIT;
         if (i == 1) return LKT_LEN;
-        if (i >= HORT_NKNOB) return LKT_NONE;
+        if (i >= 8) return LKT_NONE;                  /* (locks and LFOs reach knobs 3 .. 8 only) */
         r = hort_knob_role(lab_model(p), i);
         return r == HR_CUTOFF ? LT_CUTOFF : r == HR_RESO ? LT_SYN + SY_RESO : r == HR_DRIVE ? LT_SYN + SY_DRIVE
              : r == HR_NOISE ? LT_SYN + SY_NOISE : r == HR_ATTACK ? LT_ATTACK : LT_ENG + i - 2;
@@ -989,12 +1001,14 @@ int lab_lock_walk(int ch, int snd, int cur, int how, int dir)
     else pl_memcpy(p, KIT(ch, snd).p, sizeof p);
     if (how == 0) {
         i = cur >= 0 ? cur : home >= 0 ? home : dir > 0 ? -1 : 0;
-        i = ((i + dir) % n + n) % n;
+        do i = ((i + dir) % n + n) % n;
+        while (ch == TRK_PERC && wave_sound(list_get(i, 0, 0).p));
         return i == home ? -1 : i;
     }
     if (how == 1) {                                /* the voice */
         int v = lab_voice(p);
         for (v += dir; v >= 0 && v < NVOICES; v += dir) {
+            if (!voice_ok(ch, v)) continue;
             if (v == lab_voice(KIT(ch, snd).p)) return -1;
             i = voice_pick(v, role);
             if (i >= 0) return i;
@@ -1032,6 +1046,7 @@ void snd_convert(sound_t *v)
 {
     float *p = v->p;
     const float fd = p[12];
+    if (p[15] > 1.0f || p[15] < 0.0f || p[16] < 0.0f || p[16] > 1.0f) p[15] = p[16] = 0.0f;   /* (the eq's old values: now the sends, 0..1) */
     if (!lab_synth(p) || fd <= 0.0f) return;
     v->x[X_E2DEC] = (uint8_t)env_s_i(fd);          /* (kept with no filter sweep too: FM and sync follow it) */
     v->x[X_E2DEP] = (uint8_t)(int8_t)pl_clampi((int)pl_floorf(p[10] * (127.0f / 6.0f) + 0.5f), -127, 127);
@@ -1045,6 +1060,7 @@ static int ftype_of(const sound_t *v)
 {
     const float *p = v->p;
     int t = v->x[X_FTYPE];
+    if (t == 15) return 14;
     if (t >= 5) return t - 2;
     if (lab_synth(p)) { t = pl_clampi((int)(p[7] + 0.5f), 0, 3); return t < 3 ? t : 13; }
     if (lab_lxr(p)) t = lxr_ftype_kind(lxr_get(p, LXR_P_FTYPE));
@@ -1054,12 +1070,12 @@ static int ftype_of(const sound_t *v)
 }
 static void ftype_put(sound_t *v, int o)
 {
-    static const uint8_t LXR_OF[3] = {0, 2, 1}, ACID_OF[14] = {0, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 4},
-                         X_OF[14] = {1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0};
+    static const uint8_t LXR_OF[3] = {0, 2, 1}, ACID_OF[15] = {0, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 4, 15},
+                         X_OF[15] = {1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0, 15};
     float *p = v->p;
     const int syn = lab_synth(p), lxr = lab_lxr(p);
     if (!syn && !lxr) { v->x[X_FTYPE] = acid(p) ? ACID_OF[o] : X_OF[o]; return; }
-    v->x[X_FTYPE] = (uint8_t)(o >= 3 && o <= 12 ? o + 2 : 0);
+    v->x[X_FTYPE] = (uint8_t)(o == 14 ? 15 : o >= 3 && o <= 12 ? o + 2 : 0);
     if (syn) p[7] = (float)(o < 3 ? o : 3);
     else lxr_put(p, LXR_P_FTYPE, o < 3 ? LXR_OF[o] : 7);
 }
@@ -1101,7 +1117,7 @@ static const char *const E2_NAME[E2_N] = {"off", "filt 1", "res 1", "filt 2", "r
                                            "eq hz", "eq db", "color", "sub", "amount", "rate"};
 #define E2_NLIST 56                 /* the most places one sound's TO knob has */
 static int lxr_has_pitch(const float *p) { return lxr_param(lxr_type(p), LXR_P_PAMOUNT)->label[0] != '-'; }
-static int plaits_snd(const float *p) { return lab_engine(p) && lab_model(p) >= HORT_PLAITS; }
+static int plaits_snd(const float *p) { return lab_plaits(p) >= 0; }
 static int e2_own(const sound_t *v)                 /* is it on the voice's own envelope now? */
 {
     const float *p = v->p;
@@ -1128,8 +1144,8 @@ static int e2_knob_ok(const float *p, int j)
         return q->label[0] != '-' && !q->names && ((E2_LIVE_LXR[lxr_type(p)] >> j) & 1u);
     }
     if (!lab_engine(p) || j < 2 || j >= HORT_NKNOB || !knob_used(p, j)) return 0;
-    if (lab_model(p) >= HORT_PLAITS) return j == 5 || j == 6;           /* (2..4 have their own places) */
-    return (E2_LIVE_HORT[lab_model(p)] >> j) & 1;
+    if (lab_plaits(p) >= 0) return j == 5 || j == 6;                    /* (2..4 have their own places) */
+    return ((lab_model(p) == HORT_WTAB ? E2_LIVE_WTAB : E2_LIVE_HORT[lab_model(p)]) >> j) & 1;
 }
 /* the places the destination knob goes through, as codes (the usual one is stored as 0) */
 static int e2_list(const float *p, uint8_t *out)
@@ -1137,6 +1153,7 @@ static int e2_list(const float *p, uint8_t *out)
     const int nk = lab_lxr(p) ? LXR_NPARAM : lab_engine(p) ? HORT_NKNOB : 0;
     int d, n = 0;
     for (d = 0; d < E2_N; d++) {
+        if (d == E2_EQHZ || d == E2_EQDB) continue;                     /* (the per sound eq is gone: a bell in a filter) */
         if (d == E2_NOISE && !classic(p) && !lab_synth(p)) continue;
         if (d >= E2_TIMBRE && d <= E2_MORPH && !plaits_snd(p)) continue;
         if ((d == E2_COLOR || d == E2_SUB) && !lab_synth(p)) continue;
@@ -1167,7 +1184,7 @@ static const char *e2_name(const float *p, int d)
              : d == LXR_P_CPITCH ? "clk pt" : d < LXR_NPARAM ? lxr_param(lxr_type(p), d)->label : "off";
     if (!lab_engine(p) || d >= HORT_NKNOB) return "off";
     l = hort_knob(lab_model(p), d)->label;
-    return lab_model(p) >= HORT_PLAITS && d == 6 ? "lpg" : l;
+    return lab_plaits(p) >= 0 && d == 6 ? "lpg" : l;
 }
 void env_view_e2(const sound_t *v, envview_t *o)
 {
@@ -1190,7 +1207,7 @@ int env_e2_idle(const sound_t *v)
         return o.type == 13 && !lab_lxr(v->p) ? 1 : 0;   /* (an LXR's own filter is there either way) */
     }
     if ((d == E2_CUT2 || d == E2_RES2) && !classic(v->p)) return v->x[X_F2TYPE] == 0;
-    return d == E2_EQHZ && v->p[16] == 0.0f ? 2 : 0;     /* (p[16]: the eq's gain) */
+    return 0;
 }
 static void e2_text(const sound_t *v, int e, char *buf, int cap)
 {
@@ -1234,10 +1251,10 @@ static float e2_frac(const sound_t *v, int e, int *bipolar)
 }
 
 /* filter 2's places: off, low, band, high, bell, low shelf, high shelf (the byte is the place) */
-static int f2_of(const sound_t *v) { const int t = v->x[X_F2TYPE]; return t >= 1 && t <= 6 ? t : 0; }
+static int f2_of(const sound_t *v) { const int t = v->x[X_F2TYPE]; return t >= 1 && t <= 7 ? t : 0; }
 void env_view2(const sound_t *v, envview_t *o)
 {
-    static const uint8_t AS[7] = {13, 0, 1, 2, 3, 11, 12};   /* those places among filter 1's */
+    static const uint8_t AS[8] = {13, 0, 1, 2, 3, 11, 12, 14};   /* those places among filter 1's */
     const float *p = v->p;
     float q;
     env_view(v, o);
@@ -1260,7 +1277,7 @@ const char *env_label(const sound_t *v, int e)       /* what the knob does, for 
     if (e == EV_RES || e == EV_RES2) {
         envview_t o;
         if (e == EV_RES2) env_view2(v, &o); else env_view(v, &o);
-        if (o.type == 11 || o.type == 12) return "Gain";             /* the shelves */
+        if (o.type == 3 || o.type == 11 || o.type == 12) return "Gain";   /* the bell and the shelves */
         return "Reso";
     }
     return N[(e >= EV_CUT2 ? e - EV_CUT2 : e) & 7];
@@ -1268,8 +1285,8 @@ const char *env_label(const sound_t *v, int e)       /* what the knob does, for 
 
 void env_text(const sound_t *v, int e, char *buf, int cap)
 {
-    static const char *const TYPE[14] = {"low", "band", "high", "bell", "comb", "form-u", "form-o", "form-a", "form-e",
-                                          "form-i", "lpg", "lo shelf", "hi shelf", "off"};
+    static const char *const TYPE[15] = {"low", "band", "high", "bell", "comb", "form-u", "form-o", "form-a", "form-e",
+                                          "form-i", "lpg", "lo shelf", "hi shelf", "off", "notch"};
     const float *p = v->p;
     envview_t o;
     if (e >= EV_E2ATK) { e2_text(v, e, buf, cap); return; }
@@ -1287,7 +1304,7 @@ void env_text(const sound_t *v, int e, char *buf, int cap)
     switch (e) {
     case EV_CUT: fmt_hz(buf, cap, o.hz); break;
     case EV_RES:
-        if (o.type == 11 || o.type == 12) g_fmt(buf, cap, "%+ddB", (int)pl_floorf((o.res - 0.5f) * 36.0f + 0.5f));
+        if (o.type == 3 || o.type == 11 || o.type == 12) g_fmt(buf, cap, "%+ddB", (int)pl_floorf((o.res - 0.5f) * 36.0f + 0.5f));
         else g_fmt(buf, cap, "%d%%", (int)(o.res * 100.0f + 0.5f));
         break;
     case EV_TYPE: pl_strncpy(buf, TYPE[o.type], (size_t)cap); break;
@@ -1320,7 +1337,7 @@ float env_frac(const sound_t *v, int e, int *bipolar)
     switch (e) {
     case EV_CUT: return pl_clampf(pl_log2f(o.hz / 30.0f) / 9.06f, 0.0f, 1.0f);
     case EV_RES: return o.res;
-    case EV_TYPE: return (float)(f2c ? o.type : (o.type + 1) % 14) / 13.0f;      /* off at the left, then low */
+    case EV_TYPE: return (float)(f2c ? o.type : FT_POS(o.type)) / (f2c ? 13.0f : 14.0f);      /* off at the left, then low */
     case EV_ENV: *bipolar = 1; return pl_clampf(o.oct / 6.0f, -1.0f, 1.0f);
     case EV_ATK: return o.atk < 0.002f ? 0.0f : pl_clampf(pl_log2f(o.atk / 0.002f) / 9.97f, 0.0f, 1.0f);
     case EV_DEC: return pl_clampf(pl_log2f(pl_maxf(o.dec, 0.005f) / 0.005f) / 10.6f, 0.0f, 1.0f);
@@ -1352,7 +1369,7 @@ static void f2_set(sound_t *v, int e, int d)
         return;
     }
     if (e == EV_TYPE2) {
-        v->x[X_F2TYPE] = (uint8_t)pl_clampi(f2_of(v) + (d > 0 ? 1 : -1), 0, 6);
+        v->x[X_F2TYPE] = (uint8_t)pl_clampi(f2_of(v) + (d > 0 ? 1 : -1), 0, 7);
         return;
     }
     if (!v->x[X_F2TYPE]) v->x[X_F2TYPE] = 1;       /* on: low */
@@ -1413,7 +1430,12 @@ void env_set(int ch, int snd, int e, int d)
         else if (ac) knob_add(p, 5, d);
         else byte_add(&v->x[X_RES], d);
         break;
-    case EV_TYPE: ftype_put(v, (pl_clampi((ftype_of(v) + 1) % 14 + (d > 0 ? 1 : -1), 0, 13) + 13) % 14); break;   /* places: off, low .. */
+    case EV_TYPE: {                                /* places: off, low .. (a drum has no comb, place 5: its line is RAM) */
+        int at = pl_clampi(FT_POS(ftype_of(v)) + (d > 0 ? 1 : -1), 0, 14);
+        if (ch == TRK_PERC && at == 5) at = pl_clampi(at + (d > 0 ? 1 : -1), 0, 13);
+        ftype_put(v, FT_PLACE(at));
+        break;
+    }
     case EV_ENV:
         if (syn) p[10] = pl_clampf(p[10] + 0.25f * (float)d, -4.0f, 6.0f);
         else if (ac) knob_add(p, 6, d);
@@ -1469,5 +1491,5 @@ int env_target(const float *p, int e)
     }
 }
 /* the TYPE switch a lock walks (11 places, as the knob): where this sound is */
-int env_ftype_at(const sound_t *v) { return (ftype_of(v) + 1) % 14; }       /* its place on the knob: off first */
+int env_ftype_at(const sound_t *v) { return FT_POS(ftype_of(v)); }       /* its place on the knob: off first */
 int env_f2type_at(const sound_t *v) { return f2_of(v); }

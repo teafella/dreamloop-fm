@@ -1,0 +1,31 @@
+# The master effects pages after REVERB: DISTORTION, CHORUS, PHASER (FX again walks them), their knobs, save and load
+wait 4600
+tap FX
+tap FX
+tap FX
+tap FX
+tap FX
+wait 300
+shot dist
+turn K1 2
+turn K2 6
+turn K4 -4
+wait 300
+shot dist_on
+tap FX
+wait 300
+shot chorus
+turn K1 12
+turn K2 5
+wait 300
+shot chorus_on
+tap FX
+wait 300
+shot phaser
+turn K1 12
+turn K3 4
+wait 300
+shot phaser_on
+tap FX
+wait 300
+shot fx_again

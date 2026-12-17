@@ -4,4 +4,10 @@ tap K
 tap EDIT
 wait 300
 modelwalk
+echo == the same on a drum track: no WAVE
+tap P
+wait 300
+modelwalk
+tap K
+wait 300
 presetwalk

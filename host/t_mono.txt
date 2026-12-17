@@ -3,6 +3,9 @@ mono 16
 tap GLO
 wait 100
 tap GLO
+tap GLO
+tap GLO
+tap GLO
 wait 200
 turn K2 3
 wait 600

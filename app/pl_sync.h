@@ -11,5 +11,5 @@ int sync_tick(uint32_t ms);          /* each main loop pass; 1: restart now, the
 int sync_writing(void);                  /* blocks are coming in: the app leaves the flash and the panel alone */
 int sync_rendering(void);                /* playing once for a recording: PLAY is the only lamp */
 void sync_answer(int yes);               /* the question on the screen, answered (or run out) */
-uint32_t sync_loop_ticks(int slot);      /* one loop of a pattern, in 16ths */
+uint32_t sync_loop_ticks(void);          /* one loop of the clips playing, in 16ths */
 #endif

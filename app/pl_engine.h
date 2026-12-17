@@ -20,8 +20,8 @@ static inline int eng_trk(int c) { return c < ENG_NTRK - 1 ? c : ENG_NTRK - 1; }
 #define ENG_NX 16
 #define X_F2END 12                    /* ... filter 2's; the rest (envelope 2) its 'W' */
 #define X_SAVED 8                     /* the first ones are the song's 'X' section, the rest (filter 2) its 'Y' */
-enum { X_ATK, X_SUS, X_REL, X_FTYPE, X_CUT, X_RES, X_ENV,     /* X_FTYPE 0 off, 1 low, 2 band, 3 high; X_ENV signed */
-       X_F2TYPE = X_SAVED, X_F2CUT, X_F2RES, X_F2ENV,        /* filter 2: 0 off, 1 low, 2 band, 3 high, 4 bell, 5, 6 shelves */
+enum { X_ATK, X_SUS, X_REL, X_FTYPE, X_CUT, X_RES, X_ENV,     /* X_FTYPE 0 off, 1 low, 2 band, 3 high, 15 notch; X_ENV signed */
+       X_F2TYPE = X_SAVED, X_F2CUT, X_F2RES, X_F2ENV,        /* filter 2: 0 off, 1 low, 2 band, 3 high, 4 bell, 5, 6 shelves, 7 notch */
        X_E2ATK = X_F2END, X_E2DEC, X_E2DEP, X_E2DEST };      /* envelope 2; X_E2DEP signed; X_E2DEST 0: the voice's usual */
 /* where envelope 2 goes (the engine's numbers; X_E2DEST is one more) */
 enum { E2_OFF, E2_CUT1, E2_RES1, E2_CUT2, E2_RES2, E2_PITCH, E2_LEVEL, E2_PAN, E2_DRIVE, E2_NOISE, E2_TIMBRE, E2_HARM, E2_MORPH,
@@ -65,13 +65,17 @@ int eng_scope_at(int i);                           /* about +-8000 full */
 /* slide (portamento): each note of this voice comes in from the last one's pitch, 0 off .. 1 the slowest */
 void eng_set_slide(int ch, float slide01);
 /* is voice ch sounding a note of sound snd? Then the seconds since it began, and its trigger length */
-int eng_voice_age(int ch, int snd, float *secs, int *glen);
+int eng_voice_age(int ch, int snd, float *secs, float *gate);
 
 int eng_push(const eng_event_t *e);
 void eng_hit_mod(const uint8_t *k, const int8_t *v);   /* the next eng_trigger: LFOs on its sound, ENG_NMOD (EM_*, 0 none) */
 void eng_hit_locks(int at, int sref, int dsend, int vsend);   /* ... and the step's locks, sound lock, send offsets */
 /* what a lock or LFO value does to a sound: p and its ENG_NX bytes x changed in place as the voice would hear it */
 void eng_preview(float *p, uint8_t *x, int code, float v);
+/* filter 1's type places (13 off, 14 notch) as the TYPE knob counts them: OFF always on the left, notch last */
+#define FT_POS(pl) ((pl) == 13 ? 0 : (pl) == 14 ? 14 : (pl) + 1)
+#define FT_PLACE(at) ((at) == 0 ? 13 : (at) == 14 ? 14 : (at) - 1)
+void eng_release(int ch);                          /* a note started held (eng_hit_len with bit 7) lets go */
 void eng_hit_len(int len);                         /* ... and the step's trigger length */
 void eng_trigger(int ch, int snd, uint32_t when, float vol, float pitch, float decmul, float modamt,
                  float modrate, float pan, float xfm, float tone, int morph_to, float morph_amt, int bank);
@@ -107,6 +111,8 @@ void eng_set_mix(float vol_gain, float comp01, float drive01, float verb01);
 /* the compressor, after the WMD MSCL (how much: eng_set_mix's comp01, the one COMP knob). atk, rel: ms a dB;
  * gain: dB after it. Stereo-linked RMS, soft knee, and a peak limiter at 0 dB behind the gain */
 void eng_set_comp(float atk, float rel, float gain_db);
+/* the master effects DIST, CHORUS, PHASER: four 0..127 values each (pl_mfx.c); the engine starts with them off */
+void eng_set_mfx(const uint8_t v[3][4]);
 /* what the COMP knob (amt 0..1) does, all at once: the threshold (RMS, dB of full scale; the MSCL's THLD on HIGH),
  * the ratio from 1.25:1 to infinite (as a slope, 1 - 1/ratio: 0.2 .. 1) and the make-up */
 static inline float comp_threshold(float amt) { return 5.0f - 22.0f * amt; }

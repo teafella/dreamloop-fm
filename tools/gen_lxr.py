@@ -249,6 +249,66 @@ def kit_header(kits, mt):
     return L, size
 
 
+def pack_clicks(ofs, data):
+    """the clicks as a stream of 4 bit codes (the high nibble of a byte first), one click after the other:
+    the change from the sample before (the first from 0) as a code n, 0..12: n - 6; 13 and a nibble m: m + 2 zero
+    changes; 14 and a byte b: b + 18 of them; 15 and a byte: any other change, wrapped to 8 bits (pl_lxr.c's ck_adv
+    reads it). Returns the bytes and the nibble each click starts at."""
+    nib, starts = [], []
+    for w in range(12):
+        x = data[ofs[w]:ofs[w + 1]]
+        d = [x[0]] + [x[k] - x[k - 1] for k in range(1, len(x))]
+        d = [((v + 128) & 255) - 128 for v in d]
+        starts.append(len(nib))
+        i = 0
+        while i < len(d):
+            if d[i] == 0:
+                j = i
+                while j < len(d) and d[j] == 0:
+                    j += 1
+                r, i = j - i, j
+                while r:
+                    if r == 1:
+                        nib.append(6); r = 0
+                    elif r <= 17:
+                        nib += [13, r - 2]; r = 0
+                    else:
+                        take = min(r, 273)
+                        if r - take == 1:
+                            take -= 1            # (the rest is then 2: a short run)
+                        nib += [14, (take - 18) >> 4, (take - 18) & 15]; r -= take
+            elif -6 <= d[i] <= 6:
+                nib.append(d[i] + 6); i += 1
+            else:
+                nib += [15, (d[i] & 255) >> 4, d[i] & 15]; i += 1
+    if len(nib) & 1:
+        nib.append(0)
+    assert len(nib) // 2 < 65536 and max(starts) < 65536
+    return bytes(nib[k] << 4 | nib[k + 1] for k in range(0, len(nib), 2)), starts
+
+
+def unpack_clicks(stream, starts, ofs):
+    """pack_clicks' inverse, as pl_lxr.c reads it (to check)"""
+    out = []
+    for w in range(12):
+        n, pos, val, run, res = starts[w], 0, 0, 0, []
+        nb = lambda i: (stream[i >> 1] >> (0 if i & 1 else 4)) & 15
+        while len(res) < ofs[w + 1] - ofs[w]:
+            if run:
+                run -= 1; dv = 0
+            else:
+                c = nb(n); n += 1
+                if c < 13: dv = c - 6
+                elif c == 13: run = nb(n) + 1; n += 1; dv = 0
+                elif c == 14: run = (nb(n) << 4 | nb(n + 1)) + 17; n += 2; dv = 0
+                else:
+                    b = nb(n) << 4 | nb(n + 1); n += 2; dv = b - 256 if b > 127 else b
+            val = ((val + dv + 128) & 255) - 128
+            res.append(val)
+        out += res
+    return out
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -291,14 +351,17 @@ def main():
     data = data[-ofs[-1]:]
     assert ofs[0] == 0 and len(data) == ofs[-1] and all(-128 <= x <= 127 for x in data)
     L = header("The LXR-02's twelve sampled transients (clicks). PRIVATE: not for git.")
-    L += array("uint16_t", "LXRC_OFS", ofs, 13)
-    L += array("int8_t", "LXRC_D", data, 24)
+    stream, starts = pack_clicks(ofs, data)
+    assert unpack_clicks(stream, starts, ofs) == data
+    L += array("uint16_t", "LXRC_OFS", ofs, 13)         # where each click starts, in samples (its length is the next minus this)
+    L += array("uint16_t", "LXRC_NIB", starts, 12)      # where its codes start in LXRC_S, in nibbles
+    L += array("uint8_t", "LXRC_S", list(stream), 24)
     (priv / "lxr_clicks.h").write_text("\n".join(L) + "\n")
 
     kits = read_kits(elixir)
     L, size = kit_header(kits, mod_targets(elixir))
     (priv / "lxr_kits.h").write_text("\n".join(L) + "\n")
-    print(f"lxr: wavetables {(3 * 7 + 1) * 1024} B, clicks {len(data)} B, {len(kits)} kits {size} B")
+    print(f"lxr: wavetables {(3 * 7 + 1) * 1024} B, clicks {len(stream)} B (of {len(data)}), {len(kits)} kits {size} B")
 
 
 if __name__ == "__main__":

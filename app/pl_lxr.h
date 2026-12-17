@@ -6,6 +6,7 @@
 #ifndef PL_LXR_H
 #define PL_LXR_H
 #include <stdint.h>
+#include "pl_port.h"                    /* PL_FN */
 
 #define LXR_NSLOT 14                     /* 0..6 a channel's voice, 7..13 its fading tail */
 #define LXR_NPARAM 31                    /* each value 0..127; a sound stores exactly these */
@@ -77,7 +78,7 @@ int lxr_preset_find(const char *name);   /* -1: not one of them; a trailing "*" 
 #define PL_LXR 6
 #define LXR_NKIND 5
 #define LXR_OPENHAT 4
-static inline int lxr_kind(const float *p)
+PL_FN int lxr_kind(const float *p)
 {
     const int k = (int)(p[1] + 0.5f);
     return k < 0 ? 0 : k >= LXR_NKIND ? LXR_NKIND - 1 : k;

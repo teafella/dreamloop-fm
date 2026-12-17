@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * PlayLoop FM: undo / redo. As in PlayLoop: only the part that changes is kept (one track, one
- * pattern, one sound, the song, the fx lane, or a roll of the randomizer). 1.1: a pattern and a roll keep
- * the pattern's own kit with it; a sound is one of a pattern's kit (a = pattern * 4 + track). The target is copied
+ * row of clips, one sound, the song, the fx lane, or the clips of some parts (they can be of different rows).
+ * A row keeps its own kit with it; a sound is one of a pattern's kit (a = pattern * 4 + track). The target is copied
  * before an edit; once the edits pause it is kept if it really changed. Quick runs of edits on
  * the same target fold into one step.
  * The steps lie one after another in one buffer, each only as long as its kind: those behind (to undo), then
@@ -22,7 +22,8 @@ typedef union {
     struct { sound_t v; shape_t p; } snd;
     songlist_t song;
     fxstep_t lane[STEPS];
-    struct { pattern_t pat; sound_t kit[NTRK][4]; shape_t shape[NTRK][4]; uint8_t kown; pmix_t mx; lfo_t lfo[NLFOS]; } rnd;
+    struct { pattern_t pat; sound_t kit[NTRK][4]; shape_t shape[NTRK][4]; uint8_t kown; pmix_t mx; lfo_t lfo[NLFOS]; mtx_t mtx[NLANE][NMTX]; } rnd;
+    struct { clip_t c[NLANE]; } clips;          /* (by lane, those in a) */
 } udata_t;
 
 typedef struct {
@@ -31,7 +32,7 @@ typedef struct {
     uint16_t off, len;                   /* its copy, in arena */
 } uent_t;
 
-#define UBYTES (3 * ((sizeof(udata_t) + 3) & ~3u))
+#define UBYTES (3 * ((sizeof(udata_t) + 3) & ~3u) - 512)   /* (three of the largest but a little: the pool is short) */
 static uint8_t arena[UBYTES] PL_POOL;
 static uent_t ent[UMAX] PL_POOL;
 static int nent, cur;                    /* entries; ent[0 .. cur-1] to undo, the rest to redo */
@@ -47,6 +48,7 @@ static int dsize(int kind)
     case U_SOUND: return (int)(sizeof(sound_t) + sizeof(shape_t) + 4);
     case U_SONG: return (int)sizeof(songlist_t);
     case U_LANE: return (int)sizeof(fxstep_t) * STEPS;
+    case U_CLIPS: return (int)sizeof(((udata_t *)0)->clips);
     default: return (int)sizeof(((udata_t *)0)->rnd);
     }
 }
@@ -64,13 +66,19 @@ static void capture(int kind, int a, int b, udata_t *d)
                   pl_memcpy(&d->snd.p, &S.shape[a >> 2][a & 3][b], sizeof d->snd.p); break;
     case U_SONG: pl_memcpy(&d->song, &S.list, sizeof d->song); break;
     case U_LANE: pl_memcpy(d->lane, S.pat[a].fx, sizeof d->lane); break;
-    default:                                   /* U_PATTERN, U_RANDOM: the pattern and its kit */
+    case U_CLIPS: {
+        int l;
+        for (l = 0; l < NLANE; l++) if (a & (1 << l)) clip_pack(&d->clips.c[l], CL.row[l], l);
+        break;
+    }
+    default:                                   /* U_PATTERN: the row and its kit */
         pl_memcpy(&d->rnd.pat, &S.pat[a], sizeof d->rnd.pat);
         pl_memcpy(d->rnd.kit, S.kit[a], sizeof d->rnd.kit);
         pl_memcpy(d->rnd.shape, S.shape[a], sizeof d->rnd.shape);
         d->rnd.kown = S.kown[a];
         d->rnd.mx = S.mx[a];
         pl_memcpy(d->rnd.lfo, S.lfo[a], sizeof d->rnd.lfo);
+        pl_memcpy(d->rnd.mtx, S.mtx[a], sizeof d->rnd.mtx);
     }
 }
 
@@ -91,11 +99,23 @@ static int changed(int kind, int a, int b, const udata_t *d)   /* in place (1.5:
                          pl_memcmp(&S.shape[a >> 2][a & 3][b], &d->snd.p, sizeof d->snd.p) != 0;
     case U_SONG: return pl_memcmp(&S.list, &d->song, sizeof d->song) != 0;
     case U_LANE: return pl_memcmp(S.pat[a].fx, d->lane, sizeof d->lane) != 0;
+    case U_CLIPS: {
+        clip_t now;
+        int l;
+        for (l = 0; l < NLANE; l++) {
+            const clip_t *c = &d->clips.c[l];
+            if (!(a & (1 << l))) continue;
+            clip_pack(&now, c->row, l);
+            if (!trk_same(&now.t, &c->t) || pl_memcmp(now.lk, c->lk, sizeof now - offsetof(clip_t, lk)) != 0) return 1;
+        }
+        return 0;
+    }
     default:
         return !same_pattern(&S.pat[a], &d->rnd.pat) || pl_memcmp(S.kit[a], d->rnd.kit, sizeof d->rnd.kit) != 0 ||
                pl_memcmp(S.shape[a], d->rnd.shape, sizeof d->rnd.shape) != 0 || S.kown[a] != d->rnd.kown ||
                pl_memcmp(&S.mx[a], &d->rnd.mx, sizeof d->rnd.mx) != 0 ||
-               pl_memcmp(S.lfo[a], d->rnd.lfo, sizeof d->rnd.lfo) != 0;
+               pl_memcmp(S.lfo[a], d->rnd.lfo, sizeof d->rnd.lfo) != 0 ||
+               pl_memcmp(S.mtx[a], d->rnd.mtx, sizeof d->rnd.mtx) != 0;
     }
 }
 
@@ -103,11 +123,12 @@ static void label(const uent_t *e, char *buf, int cap)
 {
     switch (e->kind) {
     case U_TRACK: g_fmt(buf, cap, "steps %s", lane_name(e->b)); break;
-    case U_PATTERN: g_fmt(buf, cap, "pattern %d", e->a + 1); break;
+    case U_PATTERN: g_fmt(buf, cap, "row %d", e->a + 1); break;
+    case U_CLIPS: pl_strncpy(buf, "clips", (size_t)cap); break;
     case U_SOUND: g_fmt(buf, cap, "sound %s", snd_name(e->a & 3, e->b)); break;
     case U_SONG: pl_strncpy(buf, "song", (size_t)cap); break;
     case U_LANE: pl_strncpy(buf, "fx lane", (size_t)cap); break;
-    default: pl_strncpy(buf, "random", (size_t)cap);
+    default: break;
     }
 }
 
@@ -140,7 +161,9 @@ void undo_count_pages(uint8_t *cnt)
         if (i < 0) { if (!has_pend) continue; d = &pend_e.d; kind = pend_e.kind; }
         else { d = DATA(&ent[i]); kind = ent[i].kind; }
         if (kind == U_TRACK) page_count(&d->trk.t, cnt);
-        else if (kind == U_PATTERN || kind == U_RANDOM) for (l = 0; l < NLANE; l++) page_count(&d->rnd.pat.t[l], cnt);
+        else if (kind == U_PATTERN) for (l = 0; l < NLANE; l++) page_count(&d->rnd.pat.t[l], cnt);
+        else if (kind == U_CLIPS)
+            for (l = 0; l < NLANE; l++) { if ((i < 0 ? pend_e.a : ent[i].a) & (1 << l)) page_count(&d->clips.c[l].t, cnt); }
     }
 }
 
@@ -169,7 +192,8 @@ static void flush(void)                    /* keep the waiting copy if its targe
 void undo_touch(int kind, int a, int b)
 {
     uent_t *e = top();
-    if (kind == U_SOUND) a = Q.cur_slot * 4 + (a & 3);   /* a sound of the pattern in use */
+    if (kind == U_SOUND) a = CL.row[lane_of(a, b)] * 4 + (a & 3);   /* a sound of the clip in play */
+    if (kind == U_CLIPS) b = (int)(clips_key() % 251u);          /* (other rows: a step of its own) */
     if (e && e->fresh && e->kind == kind && e->a == a && e->b == b && now_ms - e->t <= RUN_MS) {
         e->t = now_ms;                             /* still the same run of edits */
         has_pend = 0;
@@ -204,20 +228,25 @@ const track_t *undo_track_base(int slot, int trk)
     return 0;
 }
 
-/* the same for a whole pattern's copy (the humanize of all four drums) */
-const pattern_t *undo_pattern_base(int slot)
+/* the same for a lane of a clips copy (the humanize of all four drums) */
+const track_t *undo_clips_base(int mask, int lane)
 {
     uent_t *e = top();
-    if (has_pend && pend_e.kind == U_PATTERN && pend_e.a == slot) {
+    if (has_pend && pend_e.kind == U_CLIPS && pend_e.a == mask) {
         pend_e.seen = now_ms;
-        return &pend_e.d.rnd.pat;
+        return &pend_e.d.clips.c[lane].t;
     }
-    if (e && e->kind == U_PATTERN && e->a == slot) {
+    if (e && e->kind == U_CLIPS && e->a == mask) {
         e->fresh = 1;
         e->t = now_ms;
-        return &DATA(e)->rnd.pat;
+        return &DATA(e)->clips.c[lane].t;
     }
     return 0;
+}
+
+void undo_drums_or_track(void)
+{
+    if (all_drums()) undo_touch(U_CLIPS, DRUM_LANES, 0); else undo_touch(U_TRACK, CL.row[cur_lane()], cur_lane());
 }
 
 /* end the run of edits going on: the next undo_touch takes a copy of its own (a step of its own) */
@@ -250,6 +279,18 @@ static void exchange(int kind, int a, int b, udata_t *d)
                   xchg(&S.shape[a >> 2][a & 3][b], &d->snd.p, sizeof d->snd.p); break;
     case U_SONG: xchg(&S.list, &d->song, sizeof d->song); break;
     case U_LANE: xchg(S.pat[a].fx, d->lane, sizeof d->lane); break;
+    case U_CLIPS: {
+        clip_t now;
+        int l;
+        for (l = 0; l < NLANE; l++) {
+            if (!(a & (1 << l))) continue;
+            clip_pack(&now, d->clips.c[l].row, l);
+            clip_unpack(&d->clips.c[l], l);
+            pl_memcpy(&d->clips.c[l], &now, sizeof now);
+        }
+        mix_send();
+        break;
+    }
     default:
         xchg(&S.pat[a], &d->rnd.pat, sizeof d->rnd.pat);
         xchg(S.kit[a], d->rnd.kit, sizeof d->rnd.kit);
@@ -257,6 +298,7 @@ static void exchange(int kind, int a, int b, udata_t *d)
         xchg(&S.kown[a], &d->rnd.kown, 1);
         xchg(&S.mx[a], &d->rnd.mx, sizeof d->rnd.mx);
         xchg(S.lfo[a], d->rnd.lfo, sizeof d->rnd.lfo);
+        xchg(S.mtx[a], d->rnd.mtx, sizeof d->rnd.mtx);
         kit_send_slot(a);
         mix_send();
     }

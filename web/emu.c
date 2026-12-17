@@ -166,12 +166,13 @@ EXPORT int emu_export_start(int len, int song, int slot, int mutes)
     if (len <= 0 || len > (int)sizeof xbuf || store_song_decode(xbuf, len) != 0) return -1;
     seq_stop();
     if (slot < 0 || slot >= SLOTS) slot = 0;
-    if (song) for (i = 0; i < S.list.n; i++) ticks += (uint32_t)S.list.row[i].rep * STEPS * (uint32_t)pattern_bars(&S.pat[S.list.row[i].pat]);
+    if (song) for (i = 0; i < S.list.n; i++) ticks += (uint32_t)S.list.row[i].rep * STEPS * (uint32_t)row_bars(&S.list.row[i]);
     if (song && !ticks) return -2;
     S.song_on = (uint8_t)(song != 0);
-    if (!song) ticks = sync_loop_ticks(slot);
+    Q.cur_slot = slot; clips_reset(slot);
+    if (!song) ticks = sync_loop_ticks();
     seq_stop_at = song ? ticks : 0u;
-    Q.cur_slot = slot; Q.queued = -1; Q.run_from = 0; Q.ev_amt = 0;
+    Q.queued = -1; Q.run_from = 0; Q.ev_amt = 0;
     for (i = 0; i < NTRK; i++) CH[i].mute = (uint8_t)((mutes >> i) & 1);
     seq_enter_slot(slot, 0);
     kit_send_all();
@@ -186,7 +187,7 @@ EXPORT int emu_export_info(int len)
     int i, t = 0;
     if (len <= 0 || len > (int)sizeof xbuf || store_song_decode(xbuf, len) != 0) return -1;
     if (S.list.n == 1 && S.list.row[0].rep == 1 && !S.list.row[0].mute) return 0;   /* (as new: no chain) */
-    for (i = 0; i < S.list.n; i++) t += S.list.row[i].rep * STEPS * pattern_bars(&S.pat[S.list.row[i].pat]);
+    for (i = 0; i < S.list.n; i++) t += S.list.row[i].rep * STEPS * row_bars(&S.list.row[i]);
     return t;
 }
 EXPORT int emu_export_bpm(void) { return S.bpm; }

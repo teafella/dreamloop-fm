@@ -10,3 +10,4 @@ host/cmp/bench
 __pycache__/
 host/mirror_test
 host/*.dSYM/
+app/hort_private/

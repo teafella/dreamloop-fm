@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * PlayLoop FM: the randomizer. One weight per 16th note (9 = always, 0 = never); each style has a
- * few variants per channel, its own kit (four sound slots per channel, each a short list of
- * factory sounds) and a sound shape (tune, decay and tone ranges). Transcribed from main.lua.
+ * few variants per channel, its own kit (for D's four parts, a short list of
+ * factory sounds each) and a sound shape (tune, decay and tone ranges). Transcribed from main.lua.
  * 1.1: ratchets per style, the CLICKS style (hard edits, blips that leap an octave), kick tails that fit
  * the gap to the next kick (hip hop, trap, clicks). */
 #include "pl_plaits.h"
@@ -13,13 +13,12 @@ typedef struct {
     const char *name;
     const char *w[NTRK];                 /* 0: euclidean */
     const char *alt[NTRK][2];
-    int8_t snd[NTRK][3];                 /* 1-based slots, 0 ends */
     float ohat, fill, chance, burst, vary, poly;
     int8_t burst_pitch, burst_hats_only, wide, kbend, walk, jitter, bend, swing;
     int8_t short_lo, short_hi;
     int8_t lvl[NTRK];
     int8_t lens[NTRK][4];                /* 0 ends */
-    const char *kit[NTRK][4][3];
+    const char *kit[NTRK][3];            /* D's four parts: the factory sounds to pick from (0 ends) */
     int8_t tune[NTRK][2], dec[NTRK][2], tone[2];
     /* 1.1 */
     float rat_p;                         /* ratchets: chance per note */
@@ -34,164 +33,122 @@ static const style_t STYLES[] = {
      {"9001900090019012", "0000900101009002", "1181118111811183", "0203013003020231"},
      {{"9000900090009000", "9000900090009302"}, {"0000900000009000", "0000900200009030"},
       {"0090009000900090", "5959595959595959"}, {"0030003000300033", "3000030000300300"}},
-     {{1}, {1, 2}, {1}, {1, 2, 3}}, 0.55f, 0.15f, 0, 0, 0.4f, 0,
+     0.55f, 0.15f, 0, 0, 0.4f, 0,
      3, 0, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {{0}, {0}, {0}, {0}},
-     {{{"kick", "punch", "hard kick"}, {"long kick"}, {"click kick"}, {"sub"}},
-      {{"clap", "big clap"}, {"snare", "tight"}, {"rim"}, {"snap"}},
-      {{"hat", "pedal"}, {"open hat"}, {"shaker"}, {"ride"}},
-      {{"cowbell", "clave"}, {"conga"}, {"bell"}, {"blip"}}},
+     {{"kick", "punch", "hard kick"}, {"clap", "big clap"}, {"hat", "pedal"}, {"cowbell", "clave"}},
      {{-1, 1}, {0, 2}, {0, 0}, {-2, 2}}, {{-2, 1}, {-2, 1}, {-3, 0}, {-1, 1}}, {0, 3},
      0, {0}, {0}, 0, 0, 0},
     {"break",
      {"9002003401700210", "0000900203009003", "7172717271727273", "0102002020030122"},
      {{"9000000090200000", "9000002000900100"}, {"0000900000009000", "0000900200009020"},
       {"9090909090909090", "7777777777777777"}, {"0000300000030020", 0}},
-     {{1, 2}, {1, 2}, {1}, {1, 2, 3}}, 0.2f, 0.5f, 0.3f, 0, 0.4f, 0,
+     0.2f, 0.5f, 0.3f, 0, 0.4f, 0,
      3, 0, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {{0}, {0}, {0}, {0}},
-     {{{"punch", "kick"}, {"tom"}, {"click kick"}, {"low tom"}},
-      {{"crisp", "snare", "tight"}, {"rim"}, {"snap"}, {"brush"}},
-      {{"hat", "dust hat"}, {"open hat"}, {"ride"}, {"tick"}},
-      {{"conga", "bongo"}, {"clave"}, {"timbale"}, {"wood"}}},
+     {{"punch", "kick"}, {"crisp", "snare", "tight"}, {"hat", "dust hat"}, {"conga", "bongo"}},
      {{0, 2}, {0, 3}, {0, 1}, {-2, 3}}, {{-3, 0}, {-1, 2}, {-2, 1}, {-1, 1}}, {1, 4},
      0.06f, {2}, {0, 1, 1, 0}, 0, 0, 0},
     {"euclid",
      {0, 0, 0, 0}, {{0}},
-     {{0}, {0}, {0}, {0}}, 0.15f, 0.1f, 0, 0, 0.4f, 0,
+     0.15f, 0.1f, 0, 0, 0.4f, 0,
      3, 0, 1, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {{0}, {0}, {0}, {0}},
-     {{{"tom", "kick"}, {"low tom"}, {"boom"}, {"sub"}},
-      {{"rim", "snap"}, {"clap"}, {"brush"}, {"crisp"}},
-      {{"shaker", "tambo"}, {"tick"}, {"pedal"}, {"hat"}},
-      {{"conga", "bongo"}, {"clave", "wood"}, {"bell"}, {"timbale"}}},
+     {{"tom", "kick"}, {"rim", "snap"}, {"shaker", "tambo"}, {"conga", "bongo"}},
      {{-2, 2}, {-1, 2}, {-2, 2}, {-3, 3}}, {{-1, 2}, {-2, 1}, {-2, 2}, {-1, 3}}, {-3, 1},
      0, {0}, {0}, 0, 0, 0},
     {"electro",
      {"9000009000900030", "0000900000009000", "9595959595959595", "0030000300300030"},
      {{"9000000090009000", "9000009000009000"}, {"0000900000009002", 0},
       {"9090909090909090", "9393939393939393"}, {"0300030003000300", 0}},
-     {{1, 2}, {1, 2}, {1}, {1, 2, 3}}, 0.1f, NOFILL, 0, 0, 0.4f, 0.4f,
+     0.1f, NOFILL, 0, 0, 0.4f, 0.4f,
      3, 0, 0, 1, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {{0}, {0}, {0}, {12, 6}},
-     {{{"fm kick", "zap kick"}, {"kick"}, {"click kick"}, {"sub"}},
-      {{"snare", "crisp"}, {"clap"}, {"noise hit"}, {"snap"}},
-      {{"fm hat", "hat"}, {"open hat"}, {"metal"}, {"tick"}},
-      {{"blip", "zap"}, {"cowbell"}, {"laser"}, {"clave"}}},
+     {{"fm kick", "zap kick"}, {"snare", "crisp"}, {"fm hat", "hat"}, {"blip", "zap"}},
      {{-2, 1}, {0, 2}, {0, 2}, {-3, 3}}, {{0, 3}, {-2, 0}, {-3, 0}, {-1, 2}}, {2, 6},
      0, {0}, {0}, 0, 0, 0},
     {"hip hop",
      {"9020000909000002", "0000900000009020", "9292929292929292", "0000000200000030"},
      {{"9000000090090000", "9000002090000020"}, {"0000900000009000", "0000900200009000"},
       {"9090909090909090", "9090909090909290"}, {"0000002000000200", 0}},
-     {{1, 2}, {1, 2}, {1}, {1, 2}}, 0.1f, 0.2f, 0, 0, 0.4f, 0,
+     0.1f, 0.2f, 0, 0, 0.4f, 0,
      3, 0, 0, 0, 0, 0, 0, 3, 0, 0, {0, -1, -2, 0}, {{0}, {0}, {0}, {0}},
-     {{{"boom", "long kick", "kick"}, {"sub"}, {"punch"}, {"grit kick"}},
-      {{"lofi", "dirty", "snare"}, {"clap"}, {"rim"}, {"brush"}},
-      {{"dust hat", "hat"}, {"open hat"}, {"shaker"}, {"pedal"}},
-      {{"bell", "conga"}, {"wood"}, {"rise"}, {"bongo"}}},
+     {{"boom", "long kick", "kick"}, {"lofi", "dirty", "snare"}, {"dust hat", "hat"}, {"bell", "conga"}},
      {{-3, 0}, {-2, 0}, {-1, 0}, {-3, 2}}, {{-3, 0}, {0, 2}, {-2, 0}, {0, 2}}, {-6, -2},
      0, {0}, {0}, 0, 0.9f, 0},                   /* kick tails end before the next kick */
     {"glitch",
      {"9000300090020300", "0000900030009040", "3060306036063060", "0302003020300203"},
      {{"9000000300900003", 0}, {"0000900000309000", 0}, {"6060606060606060", 0}, {"3003003003003000", 0}},
-     {{1, 3}, {1, 2}, {1, 3}, {1, 2, 3}}, 0.15f, NOFILL, 0.5f, 0.16f, 0.5f, 0.6f,
+     0.15f, NOFILL, 0.5f, 0.16f, 0.5f, 0.6f,
      3, 0, 1, 0, 0, 0, 1, 0, 1, 4, {0, 0, 0, 0}, {{0}, {16, 12}, {12, 14, 15}, {5, 7, 9, 11}},
-     {{{"grit kick", "click kick"}, {"zap kick"}, {"fm kick"}, {"hard kick"}},
-      {{"noise hit", "snap"}, {"lofi"}, {"dirty"}, {"trap snare"}},
-      {{"tick", "air hat"}, {"metal"}, {"fm hat"}, {"dust hat"}},
-      {{"glitch", "laser"}, {"blip"}, {"zap"}, {"rise"}}},
+     {{"grit kick", "click kick"}, {"noise hit", "snap"}, {"tick", "air hat"}, {"glitch", "laser"}},
      {{-4, 4}, {-4, 4}, {-6, 6}, {-8, 8}}, {{-4, 2}, {-4, 2}, {-4, 4}, {-3, 3}}, {-2, 6},
      0.14f, {2, 3, 4, 6}, {0, 1, 1, 1}, 0, 0, 0},
     {"idm",
      {"9000300090030020", "0000900020009003", "7373737373737373", "0302020302030202"},
      {{"9000002000300020", 0}, {"0000900000020090", 0}, {"7070737070707373", 0}, {"0230020302030020", 0}},
-     {{1, 2}, {1, 2}, {1, 2, 3}, {1, 2, 4}}, 0.15f, NOFILL, 0.5f, 0, 0.5f, 0.7f,
+     0.15f, NOFILL, 0.5f, 0, 0.5f, 0.7f,
      3, 0, 1, 0, 1, 2, 0, 0, 3, 6, {0, 0, 0, 0}, {{0}, {16, 12}, {11, 13, 15}, {7, 9, 10, 13}},
-     {{{"fm kick", "kick"}, {"click kick"}, {"tom"}, {"sub"}},
-      {{"rim", "crisp"}, {"snap"}, {"brush"}, {"noise hit"}},
-      {{"tick", "fm hat"}, {"pedal"}, {"metal"}, {"air hat"}},
-      {{"bell", "blip"}, {"wood"}, {"clave"}, {"glitch"}}},
+     {{"fm kick", "kick"}, {"rim", "crisp"}, {"tick", "fm hat"}, {"bell", "blip"}},
      {{-2, 2}, {-2, 3}, {-3, 3}, {-5, 5}}, {{-2, 1}, {-3, 1}, {-3, 2}, {-1, 3}}, {-1, 4},
      0.1f, {3, 4, 6}, {0, 1, 1, 1}, 0, 0, 0},
     {"trap",
      {"9000000000900000", "0000000090000000", "9592959295929592", "0000300000000300"},
      {{"9000000090000020", "9000002000900000"}, {"0000000090000002", 0},
       {"9090909090909990", "9292929299929292"}, {"0000000000300000", 0}},
-     {{1}, {1, 2}, {1}, {1, 2}}, 0.05f, 0.25f, 0, 0, 0.4f, 0,
+     0.05f, 0.25f, 0, 0, 0.4f, 0,
      0, 1, 0, 1, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {{0}, {0}, {0}, {0}},
-     {{{"sub", "boom"}, {"long kick"}, {"punch"}, {"kick"}},
-      {{"trap snare", "big clap"}, {"clap"}, {"snap"}, {"rim"}},
-      {{"hat", "tick"}, {"open hat"}, {"pedal"}, {"shaker"}},
-      {{"bell", "rise"}, {"blip"}, {"wood"}, {"cowbell"}}},
+     {{"sub", "boom"}, {"trap snare", "big clap"}, {"hat", "tick"}, {"bell", "rise"}},
      {{-4, -1}, {0, 2}, {0, 3}, {-2, 2}}, {{-1, 2}, {-1, 1}, {-3, -1}, {0, 2}}, {-2, 2},
      0.22f, {2, 2, 3, 4}, {0, 0, 1, 0}, 0, 1.4f, 0},   /* hat rolls; the 808 sings up to the next kick */
     {"clicks",                                       /* 1.1, clicks & cuts: sharp artifacts, hard edits */
      {"9000003090000020", "0000900200309002", "9393939393939393", "0302030020302003"},
      {{"9000000090000000", "9000020090002000"}, {"0020900000209030", "0300000903000090"},
       {"3939393939393939", "9333933393339333"}, {"3000302003000302", "0030300300303000"}},
-     {{1, 2}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}}, 0, NOFILL, 0.4f, 0, 0.4f, 0.5f,
+     0, NOFILL, 0.4f, 0, 0.4f, 0.5f,
      3, 0, 1, 0, 0, 1, 0, 0, 1, 2, {0, 0, 0, 0}, {{0}, {16, 15}, {12, 15, 16}, {7, 9, 11, 13}},
-     {{{"click kick", "kick"}, {"fm kick"}, {"zap kick"}, {"punch"}},
-      {{"noise hit", "snap"}, {"rim"}, {"tight"}, {"lofi"}},
-      {{"tick", "air hat"}, {"fm hat"}, {"dust hat"}, {"metal"}},
-      {{"blip", "glitch"}, {"clave", "wood"}, {"zap"}, {"bell"}}},
+     {{"click kick", "kick"}, {"noise hit", "snap"}, {"tick", "air hat"}, {"blip", "glitch"}},
      {{-1, 3}, {0, 6}, {0, 8}, {0, 12}}, {{-5, -2}, {-6, -3}, {-6, -2}, {-5, -1}}, {3, 8},
      0.2f, {2, 3, 4, 6}, {1, 1, 1, 1}, 0.8f, 0.5f, 1},
     {"dnb",                                          /* 1.3: two-step, ghost snares, rolls */
      {"9000000002900000", "0000900200009002", "7272727272727272", "0002000300020030"},
      {{"9000000000909000", "9020000000900000"}, {"0000900000009000", "0000900300009030"},
       {"9090909090909090", "7777777777777777"}, {"0000003000000300", 0}},
-     {{1, 2}, {1, 2}, {1}, {1, 2}}, 0.15f, 0.4f, 0.2f, 0, 0.4f, 0,
+     0.15f, 0.4f, 0.2f, 0, 0.4f, 0,
      3, 0, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0, -1, -1}, {{0}, {0}, {0}, {0}},
-     {{{"punch", "kick"}, {"click kick"}, {"hard kick"}, {"sub"}},
-      {{"crisp", "snare", "tight"}, {"rim"}, {"snap"}, {"noise hit"}},
-      {{"hat", "tick"}, {"ride"}, {"shaker"}, {"open hat"}},
-      {{"conga", "bongo"}, {"clave"}, {"timbale"}, {"blip"}}},
+     {{"punch", "kick"}, {"crisp", "snare", "tight"}, {"hat", "tick"}, {"conga", "bongo"}},
      {{0, 2}, {1, 4}, {0, 2}, {-2, 3}}, {{-3, 0}, {-2, 1}, {-3, 0}, {-1, 1}}, {2, 5},
      0.12f, {2, 3}, {0, 1, 1, 0}, 0, 0, 0},
     {"dub",                                          /* 1.3: one drop and steppers, air for the echo */
      {"9000000090000000", "0000000090000000", "0030003000300030", "0000020000000200"},
      {{"9000900090009000", "0000000090000000"}, {"0000900000009000", "0000000090000030"},
       {"0090009000900090", "3030303030303030"}, {"0200000002000000", 0}},
-     {{1, 2}, {1, 2}, {1, 2}, {1, 2}}, 0.3f, 0.1f, 0.2f, 0, 0.3f, 0,
+     0.3f, 0.1f, 0.2f, 0, 0.3f, 0,
      3, 0, 1, 0, 0, 0, 0, 2, 0, 0, {0, 0, -1, 0}, {{0}, {0}, {0}, {0}},
-     {{{"boom", "long kick"}, {"sub"}, {"kick"}, {"tom"}},
-      {{"rim", "snap"}, {"snare"}, {"clap"}, {"brush"}},
-      {{"hat", "shaker"}, {"open hat"}, {"tambo"}, {"pedal"}},
-      {{"wood", "bell"}, {"conga"}, {"rise"}, {"clave"}}},
+     {{"boom", "long kick"}, {"rim", "snap"}, {"hat", "shaker"}, {"wood", "bell"}},
      {{-3, 0}, {-1, 2}, {-1, 1}, {-3, 2}}, {{0, 3}, {0, 3}, {-1, 2}, {0, 3}}, {-5, -1},
      0, {0}, {0}, 0, 0, 0},
     {"garage",                                       /* 1.3: two-step, shuffled hats, skipped kicks */
      {"9020000000900000", "0000900030009003", "3939393939393939", "0030000300030000"},
      {{"9000000000900000", "9000002000090000"}, {"0000900000009000", "0000900200009020"},
       {"0090009000900090", "9393939393939393"}, {"0300030000300300", 0}},
-     {{1, 2}, {1, 2}, {1, 2}, {1, 2}}, 0.25f, 0.3f, 0.2f, 0, 0.4f, 0,
+     0.25f, 0.3f, 0.2f, 0, 0.4f, 0,
      3, 0, 0, 0, 0, 0, 0, 5, 0, 0, {0, 0, -1, -1}, {{0}, {0}, {0}, {0}},
-     {{{"kick", "punch"}, {"sub"}, {"long kick"}, {"click kick"}},
-      {{"clap", "snare"}, {"rim"}, {"snap"}, {"tight"}},
-      {{"hat", "shaker"}, {"open hat"}, {"tick"}, {"tambo"}},
-      {{"bell", "wood"}, {"conga"}, {"blip"}, {"clave"}}},
+     {{"kick", "punch"}, {"clap", "snare"}, {"hat", "shaker"}, {"bell", "wood"}},
      {{-1, 1}, {0, 2}, {0, 2}, {-2, 3}}, {{-2, 1}, {-1, 1}, {-3, 0}, {-1, 1}}, {0, 3},
      0.05f, {2}, {0, 0, 1, 0}, 0, 0, 0},
     {"footwork",                                     /* 1.3: juke, dotted kicks, stuttered claps */
      {"9002009002009020", "0000000090000000", "3030303030303030", "0000300300003003"},
      {{"9009009009000900", "9000090000900900"}, {"0000000090000300", "0000900000009000"},
       {"0303030303030303", "9090909090909090"}, {"0300003000300003", 0}},
-     {{1, 2}, {1, 2}, {1}, {1, 2, 3}}, 0.1f, 0.3f, 0.3f, 0, 0.5f, 0.3f,
+     0.1f, 0.3f, 0.3f, 0, 0.5f, 0.3f,
      3, 0, 0, 0, 0, 2, 0, 0, 0, 0, {0, 0, -1, -1}, {{0}, {0}, {0}, {0}},
-     {{{"boom", "sub"}, {"long kick"}, {"kick"}, {"punch"}},
-      {{"clap", "big clap"}, {"snap"}, {"trap snare"}, {"rim"}},
-      {{"hat", "tick"}, {"pedal"}, {"open hat"}, {"shaker"}},
-      {{"rise", "zap"}, {"blip"}, {"wood"}, {"conga"}}},
+     {{"boom", "sub"}, {"clap", "big clap"}, {"hat", "tick"}, {"rise", "zap"}},
      {{-3, 0}, {0, 2}, {0, 2}, {-3, 3}}, {{-1, 2}, {-2, 0}, {-3, 0}, {-1, 1}}, {-2, 2},
      0.25f, {2, 3, 4}, {0, 1, 0, 1}, 0, 0.9f, 0},
     {"ambient",                                      /* 1.3, ambient & minimal: sparse, soft, wide */
      {"5000000030000000", "0000000020000000", "2020202020202020", "1001001000100100"},
      {{"5000000000000000", "3000000000300000"}, {"0000000000000000", "0000000030000000"},
       {"0020002000200020", "1111111111111111"}, {"0100100010001000", 0}},
-     {{1, 2}, {1, 2}, {1, 2}, {1, 2, 3}}, 0.3f, NOFILL, 0.4f, 0, 0.6f, 0.5f,
+     0.3f, NOFILL, 0.4f, 0, 0.6f, 0.5f,
      3, 0, 1, 0, 1, 2, 0, 0, 0, 0, {-1, -1, -1, 0}, {{0}, {0}, {12, 14, 15}, {5, 7, 9, 11}},
-     {{{"sub", "boom"}, {"tom"}, {"low tom"}, {"long kick"}},
-      {{"rim", "brush"}, {"snap"}, {"tight"}, {"noise hit"}},
-      {{"tick", "air hat"}, {"shaker"}, {"ride"}, {"pedal"}},
-      {{"bell", "blip"}, {"wood"}, {"clave"}, {"rise"}}},
+     {{"sub", "boom"}, {"rim", "brush"}, {"tick", "air hat"}, {"bell", "blip"}},
      {{-3, 0}, {-2, 2}, {-2, 2}, {-5, 5}}, {{1, 4}, {0, 3}, {0, 3}, {1, 4}}, {-6, -2},
      0, {0}, {0}, 0, 0, 0},
     /* 2.2: the tonal styles, synths only (see "the tonal styles" below; nothing of the drum fields is read) */
@@ -200,12 +157,9 @@ static const style_t STYLES[] = {
      {"9000900090009001", "0000900000009000", "2090209020902090", "0200030002003000"},
      {{"9000900090009000", "9000900090009030"}, {"0000900000009003", "0000000090000000"},
       {"0090009000900090", "3290329032903290"}, {"0030003000300030", "0302030203020302"}},
-     {{1, 2}, {1, 2}, {1, 2}, {1, 2, 3}}, 0.6f, 0.2f, 0, 0, 0.4f, 0.25f,
+     0.6f, 0.2f, 0, 0, 0.4f, 0.25f,
      3, 0, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0, -1, 0}, {{0}, {0}, {15, 14}, {11, 14, 10}},
-     {{{"hard kick", "kick", "punch"}, {"fm kick"}, {"click kick"}, {"sub"}},
-      {{"clap", "big clap", "snare"}, {"crisp"}, {"rim"}, {"snap"}},
-      {{"hat", "fm hat"}, {"open hat"}, {"metal"}, {"shaker"}},
-      {{"cowbell", "conga"}, {"clave"}, {"bongo"}, {"blip"}}},
+     {{"hard kick", "kick", "punch"}, {"clap", "big clap", "snare"}, {"hat", "fm hat"}, {"cowbell", "conga"}},
      {{-2, 1}, {0, 2}, {0, 2}, {-3, 3}}, {{-1, 2}, {-2, 1}, {-3, 0}, {-1, 1}}, {1, 3},
      0.06f, {2, 3}, {0, 0, 1, 1}, 0, 0, 0},
 };
@@ -268,78 +222,82 @@ typedef struct {
     const char *preset;
     int8_t root[2];                      /* the key, semitones from the preset's C */
     int8_t oct;                          /* the line an octave up (12) or down */
-    float cut[2], col[2], dec[2], drive, glide;   /* cutoff and decay as factors, colour as values, glide (-1: the preset's) */
-    float legato;                        /* the gate: 0.6 short .. 2 tied into the next note */
+    uint8_t cut[2], col[2], dec[2], drive;   /* cutoff and decay as factors, colour as values, all in 1/100 */
+    int8_t glide;                        /* in 1/100 (-1: the preset's) */
+    uint8_t legato;                      /* the gate, in 1/10: 0.6 short .. 2 tied into the next note */
     uint8_t weight;
 } srecipe_t;
+#define RC(role, scale, preset, r0, r1, oct, c0, c1, k0, k1, d0, d1, drive, glide, legato, weight) \
+    {role, scale, preset, {r0, r1}, oct, {(uint8_t)QN(c0, 100), (uint8_t)QN(c1, 100)}, {(uint8_t)QN(k0, 100), (uint8_t)QN(k1, 100)}, \
+     {(uint8_t)QN(d0, 100), (uint8_t)QN(d1, 100)}, (uint8_t)QN(drive, 100), (int8_t)QN(glide, 100), (uint8_t)QN(legato, 10), weight}
 typedef struct { const char *style; float p; srecipe_t r[4]; } sstyle_t;
 
 static const sstyle_t SSTYLES[] = {
     {"four", 0.45f, {
-        {R_OFFBASS, SC_MINOR, "rubber", {-3, 5}, 0, {0.8f, 1.2f}, {0.22f, 0.4f}, {0.7f, 0.9f}, 0, -1, 0.7f, 4},
-        {R_OFFBASS, SC_DORIAN, "fm bass", {-3, 5}, 0, {0.9f, 1.3f}, {0.38f, 0.55f}, {0.8f, 1}, 0, -1, 0.7f, 2},
-        {R_STAB, SC_DORIAN, "stab", {-2, 5}, 0, {0.8f, 1.3f}, {0.45f, 0.65f}, {0.8f, 1.1f}, 0, -1, 0.7f, 3},
-        {R_ACID, SC_PENT, "acid", {-2, 5}, 0, {0.8f, 1.2f}, {0.05f, 0.2f}, {0.9f, 1.1f}, 0, -1, 1, 3}}},
+        RC(R_OFFBASS, SC_MINOR, "rubber", -3, 5, 0, 0.8f, 1.2f, 0.22f, 0.4f, 0.7f, 0.9f, 0, -1, 0.7f, 4),
+        RC(R_OFFBASS, SC_DORIAN, "fm bass", -3, 5, 0, 0.9f, 1.3f, 0.38f, 0.55f, 0.8f, 1, 0, -1, 0.7f, 2),
+        RC(R_STAB, SC_DORIAN, "stab", -2, 5, 0, 0.8f, 1.3f, 0.45f, 0.65f, 0.8f, 1.1f, 0, -1, 0.7f, 3),
+        RC(R_ACID, SC_PENT, "acid", -2, 5, 0, 0.8f, 1.2f, 0.05f, 0.2f, 0.9f, 1.1f, 0, -1, 1, 3)}},
     {"break", 0.4f, {
-        {R_KICKBASS, SC_MINOR, "rubber", {-3, 5}, 0, {0.8f, 1.2f}, {0.25f, 0.4f}, {0.9f, 1.2f}, 0.1f, -1, 1.1f, 4},
-        {R_STAB, SC_DORIAN, "e.piano", {-5, 2}, 0, {0.9f, 1.2f}, {0.25f, 0.38f}, {0.7f, 1}, 0, -1, 0.8f, 3},
-        {R_ACID, SC_PENT, "acid", {-2, 5}, 0, {0.8f, 1.2f}, {0.05f, 0.2f}, {0.9f, 1.1f}, 0, -1, 1, 2}}},
+        RC(R_KICKBASS, SC_MINOR, "rubber", -3, 5, 0, 0.8f, 1.2f, 0.25f, 0.4f, 0.9f, 1.2f, 0.1f, -1, 1.1f, 4),
+        RC(R_STAB, SC_DORIAN, "e.piano", -5, 2, 0, 0.9f, 1.2f, 0.25f, 0.38f, 0.7f, 1, 0, -1, 0.8f, 3),
+        RC(R_ACID, SC_PENT, "acid", -2, 5, 0, 0.8f, 1.2f, 0.05f, 0.2f, 0.9f, 1.1f, 0, -1, 1, 2)}},
     {"euclid", 0.45f, {
-        {R_EUCLID, SC_PENT, "bell", {-5, 2}, 0, {0.8f, 1}, {0.75f, 0.95f}, {0.5f, 0.8f}, 0, -1, 1.3f, 3},
-        {R_EUCLID, SC_DORIAN, "e.piano", {-5, 2}, 0, {0.9f, 1.2f}, {0.25f, 0.4f}, {0.6f, 0.9f}, 0, -1, 1, 3},
-        {R_EUCLID, SC_PENT, "fm bass", {-3, 5}, 0, {0.8f, 1.2f}, {0.4f, 0.55f}, {0.8f, 1}, 0, -1, 0.9f, 2}}},
+        RC(R_EUCLID, SC_PENT, "bell", -5, 2, 0, 0.8f, 1, 0.75f, 0.95f, 0.5f, 0.8f, 0, -1, 1.3f, 3),
+        RC(R_EUCLID, SC_DORIAN, "e.piano", -5, 2, 0, 0.9f, 1.2f, 0.25f, 0.4f, 0.6f, 0.9f, 0, -1, 1, 3),
+        RC(R_EUCLID, SC_PENT, "fm bass", -3, 5, 0, 0.8f, 1.2f, 0.4f, 0.55f, 0.8f, 1, 0, -1, 0.9f, 2)}},
     {"electro", 0.5f, {
-        {R_ACID, SC_PENT, "acid", {-2, 5}, 0, {0.8f, 1.2f}, {0.0f, 0.15f}, {0.9f, 1.1f}, 0.05f, -1, 1, 3},
-        {R_KICKBASS, SC_PHRYG, "fm bass", {-3, 5}, 0, {1, 1.4f}, {0.45f, 0.6f}, {0.7f, 0.9f}, 0, -1, 0.7f, 3},
-        {R_LEAD, SC_PHRYG, "sync", {-5, 2}, 0, {0.9f, 1.2f}, {0.75f, 0.95f}, {0.6f, 0.9f}, 0, -1, 1, 2}}},
+        RC(R_ACID, SC_PENT, "acid", -2, 5, 0, 0.8f, 1.2f, 0.0f, 0.15f, 0.9f, 1.1f, 0.05f, -1, 1, 3),
+        RC(R_KICKBASS, SC_PHRYG, "fm bass", -3, 5, 0, 1, 1.4f, 0.45f, 0.6f, 0.7f, 0.9f, 0, -1, 0.7f, 3),
+        RC(R_LEAD, SC_PHRYG, "sync", -5, 2, 0, 0.9f, 1.2f, 0.75f, 0.95f, 0.6f, 0.9f, 0, -1, 1, 2)}},
     {"hip hop", 0.45f, {
-        {R_KICKBASS, SC_DORIAN, "rubber", {-3, 5}, 0, {0.6f, 0.9f}, {0.2f, 0.32f}, {1.6f, 2.2f}, 0, 0.05f, 1.6f, 3},
-        {R_STAB, SC_DORIAN, "e.piano", {-5, 2}, 0, {0.7f, 1}, {0.22f, 0.36f}, {0.9f, 1.3f}, 0.05f, -1, 1.2f, 4},
-        {R_LEAD, SC_MINOR, "bell", {-5, 0}, 0, {0.6f, 0.9f}, {0.6f, 0.85f}, {0.5f, 0.8f}, 0, -1, 1.2f, 2},
-        {R_PAD, SC_DORIAN, "pad", {-3, 4}, 0, {0.6f, 0.9f}, {0.25f, 0.4f}, {0.8f, 1}, 0, -1, 2, 1}}},
+        RC(R_KICKBASS, SC_DORIAN, "rubber", -3, 5, 0, 0.6f, 0.9f, 0.2f, 0.32f, 1.6f, 2.2f, 0, 0.05f, 1.6f, 3),
+        RC(R_STAB, SC_DORIAN, "e.piano", -5, 2, 0, 0.7f, 1, 0.22f, 0.36f, 0.9f, 1.3f, 0.05f, -1, 1.2f, 4),
+        RC(R_LEAD, SC_MINOR, "bell", -5, 0, 0, 0.6f, 0.9f, 0.6f, 0.85f, 0.5f, 0.8f, 0, -1, 1.2f, 2),
+        RC(R_PAD, SC_DORIAN, "pad", -3, 4, 0, 0.6f, 0.9f, 0.25f, 0.4f, 0.8f, 1, 0, -1, 2, 1)}},
     {"glitch", 0.45f, {
-        {R_ARP, SC_PENT, "chip", {-5, 2}, 0, {0.5f, 0.9f}, {0.6f, 0.9f}, {0.6f, 1}, 0, -1, 0.6f, 3},
-        {R_KICKBASS, SC_PHRYG, "grit", {-3, 5}, 0, {0.8f, 1.3f}, {0.85f, 1}, {0.6f, 0.9f}, 0, -1, 0.7f, 3},
-        {R_EUCLID, SC_PHRYG, "bell", {-5, 2}, 0, {0.7f, 1}, {0.85f, 1}, {0.3f, 0.5f}, 0.1f, -1, 0.8f, 2}}},
+        RC(R_ARP, SC_PENT, "chip", -5, 2, 0, 0.5f, 0.9f, 0.6f, 0.9f, 0.6f, 1, 0, -1, 0.6f, 3),
+        RC(R_KICKBASS, SC_PHRYG, "grit", -3, 5, 0, 0.8f, 1.3f, 0.85f, 1, 0.6f, 0.9f, 0, -1, 0.7f, 3),
+        RC(R_EUCLID, SC_PHRYG, "bell", -5, 2, 0, 0.7f, 1, 0.85f, 1, 0.3f, 0.5f, 0.1f, -1, 0.8f, 2)}},
     {"idm", 0.5f, {
-        {R_EUCLID, SC_PENT, "bell", {-5, 2}, 0, {0.8f, 1}, {0.7f, 0.92f}, {0.5f, 0.9f}, 0, -1, 1.2f, 3},
-        {R_ARP, SC_DORIAN, "chip", {-5, 2}, 0, {0.4f, 0.7f}, {0.15f, 0.4f}, {0.7f, 1}, 0, -1, 0.7f, 3},
-        {R_KICKBASS, SC_DORIAN, "fm bass", {-3, 5}, 0, {0.9f, 1.3f}, {0.38f, 0.55f}, {0.8f, 1.1f}, 0, -1, 0.9f, 2},
-        {R_ARP, SC_DORIAN, "e.piano", {-5, 2}, 0, {0.9f, 1.2f}, {0.25f, 0.4f}, {0.4f, 0.6f}, 0, -1, 0.9f, 2}}},
+        RC(R_EUCLID, SC_PENT, "bell", -5, 2, 0, 0.8f, 1, 0.7f, 0.92f, 0.5f, 0.9f, 0, -1, 1.2f, 3),
+        RC(R_ARP, SC_DORIAN, "chip", -5, 2, 0, 0.4f, 0.7f, 0.15f, 0.4f, 0.7f, 1, 0, -1, 0.7f, 3),
+        RC(R_KICKBASS, SC_DORIAN, "fm bass", -3, 5, 0, 0.9f, 1.3f, 0.38f, 0.55f, 0.8f, 1.1f, 0, -1, 0.9f, 2),
+        RC(R_ARP, SC_DORIAN, "e.piano", -5, 2, 0, 0.9f, 1.2f, 0.25f, 0.4f, 0.4f, 0.6f, 0, -1, 0.9f, 2)}},
     {"trap", 0.45f, {
-        {R_LEAD, SC_HMINOR, "bell", {-5, 2}, 0, {0.7f, 1}, {0.75f, 0.95f}, {0.6f, 0.9f}, 0, -1, 1.2f, 4},
-        {R_PAD, SC_MINOR, "pad", {-3, 4}, 0, {0.6f, 0.9f}, {0.25f, 0.4f}, {0.9f, 1.1f}, 0, -1, 2, 2},
-        {R_STAB, SC_HMINOR, "brass", {-3, 4}, 0, {0.7f, 1}, {0.55f, 0.7f}, {0.6f, 0.8f}, 0.1f, -1, 0.9f, 2}}},
+        RC(R_LEAD, SC_HMINOR, "bell", -5, 2, 0, 0.7f, 1, 0.75f, 0.95f, 0.6f, 0.9f, 0, -1, 1.2f, 4),
+        RC(R_PAD, SC_MINOR, "pad", -3, 4, 0, 0.6f, 0.9f, 0.25f, 0.4f, 0.9f, 1.1f, 0, -1, 2, 2),
+        RC(R_STAB, SC_HMINOR, "brass", -3, 4, 0, 0.7f, 1, 0.55f, 0.7f, 0.6f, 0.8f, 0.1f, -1, 0.9f, 2)}},
     {"clicks", 0.4f, {
-        {R_EUCLID, SC_PENT, "chip", {-5, 2}, 0, {0.6f, 1}, {0.55f, 0.85f}, {0.2f, 0.35f}, 0, -1, 0.5f, 3},
-        {R_KICKBASS, SC_PHRYG, "grit", {-3, 5}, 0, {0.9f, 1.3f}, {0.8f, 1}, {0.3f, 0.5f}, 0, -1, 0.5f, 2},
-        {R_LEAD, SC_PENT, "sync", {-5, 2}, 0, {1, 1.3f}, {0.85f, 1}, {0.2f, 0.35f}, 0, -1, 0.5f, 2}}},
+        RC(R_EUCLID, SC_PENT, "chip", -5, 2, 0, 0.6f, 1, 0.55f, 0.85f, 0.2f, 0.35f, 0, -1, 0.5f, 3),
+        RC(R_KICKBASS, SC_PHRYG, "grit", -3, 5, 0, 0.9f, 1.3f, 0.8f, 1, 0.3f, 0.5f, 0, -1, 0.5f, 2),
+        RC(R_LEAD, SC_PENT, "sync", -5, 2, 0, 1, 1.3f, 0.85f, 1, 0.2f, 0.35f, 0, -1, 0.5f, 2)}},
     {"dnb", 0.5f, {
-        {R_REESE, SC_MINOR, "reese", {-3, 5}, 0, {0.8f, 1.2f}, {0.45f, 0.6f}, {1, 1.3f}, 0.1f, -1, 1.6f, 4},
-        {R_PAD, SC_DORIAN, "pad", {-3, 4}, 0, {0.7f, 1}, {0.25f, 0.4f}, {0.9f, 1.1f}, 0, -1, 2, 2},
-        {R_STAB, SC_DORIAN, "e.piano", {-5, 2}, 0, {0.9f, 1.2f}, {0.25f, 0.38f}, {0.7f, 1}, 0, -1, 0.9f, 2},
-        {R_SKIP, SC_MINOR, "fm bass", {-3, 5}, 0, {0.8f, 1.1f}, {0.35f, 0.5f}, {0.9f, 1.2f}, 0, -1, 1.2f, 2}}},
+        RC(R_REESE, SC_MINOR, "reese", -3, 5, 0, 0.8f, 1.2f, 0.45f, 0.6f, 1, 1.3f, 0.1f, -1, 1.6f, 4),
+        RC(R_PAD, SC_DORIAN, "pad", -3, 4, 0, 0.7f, 1, 0.25f, 0.4f, 0.9f, 1.1f, 0, -1, 2, 2),
+        RC(R_STAB, SC_DORIAN, "e.piano", -5, 2, 0, 0.9f, 1.2f, 0.25f, 0.38f, 0.7f, 1, 0, -1, 0.9f, 2),
+        RC(R_SKIP, SC_MINOR, "fm bass", -3, 5, 0, 0.8f, 1.1f, 0.35f, 0.5f, 0.9f, 1.2f, 0, -1, 1.2f, 2)}},
     {"dub", 0.55f, {
-        {R_KICKBASS, SC_MINOR, "rubber", {-3, 5}, 0, {0.5f, 0.7f}, {0.15f, 0.25f}, {1.6f, 2.2f}, 0, 0.03f, 1.6f, 4},
-        {R_SKANK, SC_MINOR, "stab", {-2, 5}, 0, {0.6f, 0.9f}, {0.5f, 0.65f}, {0.5f, 0.7f}, 0, -1, 0.6f, 3},
-        {R_SKANK, SC_DORIAN, "e.piano", {-5, 2}, 0, {0.8f, 1.1f}, {0.25f, 0.35f}, {0.5f, 0.7f}, 0, -1, 0.6f, 2}}},
+        RC(R_KICKBASS, SC_MINOR, "rubber", -3, 5, 0, 0.5f, 0.7f, 0.15f, 0.25f, 1.6f, 2.2f, 0, 0.03f, 1.6f, 4),
+        RC(R_SKANK, SC_MINOR, "stab", -2, 5, 0, 0.6f, 0.9f, 0.5f, 0.65f, 0.5f, 0.7f, 0, -1, 0.6f, 3),
+        RC(R_SKANK, SC_DORIAN, "e.piano", -5, 2, 0, 0.8f, 1.1f, 0.25f, 0.35f, 0.5f, 0.7f, 0, -1, 0.6f, 2)}},
     {"garage", 0.5f, {
-        {R_SKIP, SC_DORIAN, "fm bass", {-3, 5}, 0, {0.8f, 1.1f}, {0.4f, 0.55f}, {0.9f, 1.2f}, 0, -1, 1, 3},
-        {R_STAB, SC_DORIAN, "stab", {-2, 5}, 0, {0.8f, 1.2f}, {0.45f, 0.6f}, {0.7f, 1}, 0, -1, 0.7f, 3},
-        {R_STAB, SC_DORIAN, "e.piano", {-5, 2}, 0, {0.9f, 1.2f}, {0.25f, 0.38f}, {0.7f, 1}, 0, -1, 0.8f, 3}}},
+        RC(R_SKIP, SC_DORIAN, "fm bass", -3, 5, 0, 0.8f, 1.1f, 0.4f, 0.55f, 0.9f, 1.2f, 0, -1, 1, 3),
+        RC(R_STAB, SC_DORIAN, "stab", -2, 5, 0, 0.8f, 1.2f, 0.45f, 0.6f, 0.7f, 1, 0, -1, 0.7f, 3),
+        RC(R_STAB, SC_DORIAN, "e.piano", -5, 2, 0, 0.9f, 1.2f, 0.25f, 0.38f, 0.7f, 1, 0, -1, 0.8f, 3)}},
     {"footwork", 0.45f, {
-        {R_KICKBASS, SC_MINOR, "rubber", {-3, 5}, 0, {0.6f, 0.9f}, {0.2f, 0.32f}, {1.4f, 2}, 0.1f, 0.04f, 1.5f, 3},
-        {R_STAB, SC_MINOR, "stab", {-2, 5}, 0, {0.8f, 1.2f}, {0.5f, 0.65f}, {0.5f, 0.7f}, 0, -1, 0.6f, 3},
-        {R_PAD, SC_DORIAN, "pad", {-3, 4}, 0, {0.7f, 1}, {0.25f, 0.4f}, {0.8f, 1}, 0, -1, 2, 2}}},
+        RC(R_KICKBASS, SC_MINOR, "rubber", -3, 5, 0, 0.6f, 0.9f, 0.2f, 0.32f, 1.4f, 2, 0.1f, 0.04f, 1.5f, 3),
+        RC(R_STAB, SC_MINOR, "stab", -2, 5, 0, 0.8f, 1.2f, 0.5f, 0.65f, 0.5f, 0.7f, 0, -1, 0.6f, 3),
+        RC(R_PAD, SC_DORIAN, "pad", -3, 4, 0, 0.7f, 1, 0.25f, 0.4f, 0.8f, 1, 0, -1, 2, 2)}},
     {"ambient", 0.6f, {
-        {R_PAD, SC_DORIAN, "pad", {-3, 4}, 0, {0.6f, 1}, {0.25f, 0.45f}, {1, 1.3f}, 0, -1, 2, 4},
-        {R_EUCLID, SC_PENT, "bell", {-5, 2}, 0, {0.6f, 0.9f}, {0.6f, 0.85f}, {1, 1.4f}, 0, -1, 1.6f, 3},
-        {R_LEAD, SC_DORIAN, "e.piano", {-5, 2}, 0, {0.7f, 1}, {0.2f, 0.32f}, {1.2f, 1.6f}, 0, -1, 1.8f, 3}}},
+        RC(R_PAD, SC_DORIAN, "pad", -3, 4, 0, 0.6f, 1, 0.25f, 0.45f, 1, 1.3f, 0, -1, 2, 4),
+        RC(R_EUCLID, SC_PENT, "bell", -5, 2, 0, 0.6f, 0.9f, 0.6f, 0.85f, 1, 1.4f, 0, -1, 1.6f, 3),
+        RC(R_LEAD, SC_DORIAN, "e.piano", -5, 2, 0, 0.7f, 1, 0.2f, 0.32f, 1.2f, 1.6f, 0, -1, 1.8f, 3)}},
     {"techno", 0.5f, {                           /* rolling sixteenths under the kick, Detroit chord stabs, a 303, a hypnotic riff */
-        {R_ROLL, SC_PHRYG, "fm bass", {-3, 5}, 0, {0.7f, 1.1f}, {0.3f, 0.5f}, {0.5f, 0.8f}, 0.1f, -1, 0.8f, 4},
-        {R_ACID, SC_PHRYG, "acid", {-2, 5}, 0, {0.8f, 1.2f}, {0.05f, 0.2f}, {0.9f, 1.1f}, 0.05f, -1, 1, 2},
-        {R_STAB, SC_MINOR, "stab", {-2, 5}, 0, {0.7f, 1.2f}, {0.5f, 0.7f}, {0.4f, 0.7f}, 0.1f, -1, 0.5f, 3},
-        {R_LEAD, SC_PHRYG, "sync", {-5, 2}, 0, {0.8f, 1.2f}, {0.55f, 0.8f}, {0.3f, 0.6f}, 0, -1, 0.8f, 2}}},
+        RC(R_ROLL, SC_PHRYG, "fm bass", -3, 5, 0, 0.7f, 1.1f, 0.3f, 0.5f, 0.5f, 0.8f, 0.1f, -1, 0.8f, 4),
+        RC(R_ACID, SC_PHRYG, "acid", -2, 5, 0, 0.8f, 1.2f, 0.05f, 0.2f, 0.9f, 1.1f, 0.05f, -1, 1, 2),
+        RC(R_STAB, SC_MINOR, "stab", -2, 5, 0, 0.7f, 1.2f, 0.5f, 0.7f, 0.4f, 0.7f, 0.1f, -1, 0.5f, 3),
+        RC(R_LEAD, SC_PHRYG, "sync", -5, 2, 0, 0.8f, 1.2f, 0.55f, 0.8f, 0.3f, 0.6f, 0, -1, 0.8f, 2)}},
 };
 #define NSSTYLES ((int)(sizeof SSTYLES / sizeof SSTYLES[0]))
 
@@ -351,7 +309,7 @@ static const sstyle_t *sstyle(void)
     return 0;
 }
 static int nrecipes(const sstyle_t *ss) { int n = 0; while (n < 4 && ss->r[n].preset) n++; return n; }
-static float rlerp(const float *r) { return r[0] + (r[1] - r[0]) * rndf(); }
+static float rlerp(const uint8_t *r) { const float a = (float)r[0] / 100.0f, b = (float)r[1] / 100.0f; return a + (b - a) * rndf(); }
 
 /* the three synth tracks: what a recipe does decides whose it is */
 static int part_of(int role)
@@ -360,9 +318,9 @@ static int part_of(int role)
          : role == R_STAB || role == R_SKANK || role == R_PAD ? 1 : 2;
 }
 static const srecipe_t PLAIN[3] = {              /* (a style without one for that track) */
-    {R_KICKBASS, SC_MINOR, "rubber", {-3, 5}, 0, {0.8f, 1.2f}, {0.25f, 0.4f}, {0.9f, 1.2f}, 0.1f, -1, 1.1f, 1},
-    {R_STAB, SC_MINOR, "stab", {-2, 5}, 0, {0.8f, 1.2f}, {0.45f, 0.65f}, {0.8f, 1.1f}, 0, -1, 0.7f, 1},
-    {R_LEAD, SC_MINOR, "bell", {-5, 2}, 0, {0.7f, 1}, {0.7f, 0.9f}, {0.6f, 0.9f}, 0, -1, 1.2f, 1},
+    RC(R_KICKBASS, SC_MINOR, "rubber", -3, 5, 0, 0.8f, 1.2f, 0.25f, 0.4f, 0.9f, 1.2f, 0.1f, -1, 1.1f, 1),
+    RC(R_STAB, SC_MINOR, "stab", -2, 5, 0, 0.8f, 1.2f, 0.45f, 0.65f, 0.8f, 1.1f, 0, -1, 0.7f, 1),
+    RC(R_LEAD, SC_MINOR, "bell", -5, 2, 0, 0.7f, 1, 0.7f, 0.9f, 0.6f, 0.9f, 0, -1, 1.2f, 1),
 };
 static const srecipe_t *syn_rec[3];              /* each track's recipe of the last roll (a roll of one keeps it) */
 static uint8_t syn_sc PL_POOL;                   /* the pattern's scale */
@@ -382,6 +340,15 @@ static const srecipe_t *syn_pick(int t)
     return &PLAIN[t];
 }
 
+static void kit_put(int t, int slot, const sound_t *v, int key)   /* a rolled sound, tuned to the key */
+{
+    KIT(t, slot) = *v;
+    SHAPE(t, slot).tune = (int8_t)key;
+    SHAPE(t, slot).dec = 0;
+    SHAPE(t, slot).tone = 0;
+    SHAPE(t, slot).to = (int8_t)(slot ^ 1);
+}
+
 /* track t's four sounds: the recipe's synth, a brighter take (the morph target), another one and a darker take */
 static void syn_kit(int t, int key)
 {
@@ -396,8 +363,8 @@ static void syn_kit(int t, int key)
     p[8] = pl_clampf(p[8] * rlerp(r->cut), 40.0f, 16000.0f);
     p[5] = pl_clampf(rlerp(r->col), 0.0f, 1.0f);
     p[3] = pl_clampf(p[3] * rlerp(r->dec), 0.02f, 8.0f);
-    p[14] = pl_clampf(p[14] + r->drive, 0.0f, 1.0f);
-    if (r->glide >= 0.0f) p[11] = r->glide;
+    p[14] = pl_clampf(p[14] + (float)r->drive / 100.0f, 0.0f, 1.0f);
+    if (r->glide >= 0) p[11] = (float)r->glide / 100.0f;
     for (slot = 0; slot < 4; slot++) {
         b = slot == 2 && f2 >= 0 ? lab_factory(f2) : a;
         if (slot == 1) {                         /* open, a little more colour and bite */
@@ -408,11 +375,7 @@ static void syn_kit(int t, int key)
         } else if (slot == 3) {                  /* darker */
             b.p[8] = pl_clampf(p[8] * 0.5f, 40.0f, 16000.0f);
         }
-        KIT(t, slot) = b;
-        SHAPE(t, slot).tune = (int8_t)key;
-        SHAPE(t, slot).dec = 0;
-        SHAPE(t, slot).tone = 0;
-        SHAPE(t, slot).to = (int8_t)(slot ^ 1);
+        kit_put(t, slot, &b, key);
     }
 }
 
@@ -455,7 +418,7 @@ static int8_t fit_gate(const float *p, int gap, float legato)
 /* a drum or a perc on a synth track: it keeps its own length, shorter if need be, never stretched */
 static void drum_gates(int t)
 {
-    track_t *tr = &S.pat[Q.cur_slot].t[t];
+    track_t *tr = &TRK(t);
     const int role = lab_role(&KIT(t, 0));
     int s;
     if (role < 0 || role > ROLE_PERC) return;
@@ -502,7 +465,7 @@ static void syn_line(track_t *tr, int t, const srecipe_t *r)
         for (s = 0; s < len; s++) if (tr->s0[s].on) hit[nh++] = s;
         for (h = 0; h < nh; h++) {
             int gap = h < nh - 1 ? hit[h + 1] - hit[h] : hit[0] + len - hit[h];
-            tr->s0[hit[h]].len = fit_gate(KIT(t, 0).p, gap, r->legato);
+            tr->s0[hit[h]].len = fit_gate(KIT(t, 0).p, gap, (float)r->legato / 10.0f);
             if (tr->s0[hit[h]].vol <= 3 && tr->s0[hit[h]].len > 3) tr->s0[hit[h]].len = 3;      /* a ghost is short */
         }
     }
@@ -561,9 +524,9 @@ static void t_harmony(int fresh)                    /* the mode, the two chords,
     t_ch[0] = PROG[i][0]; t_ch[1] = PROG[i][1];
     if (t_sc == SC_MAJPENT) { t_ch[0] = 0; t_ch[1] = rnd(0, 1) ? 3 : 1; }
     {   /* the cell: 8 to 12 steps of four or five notes of the mode, rarely the same twice, a rest or two */
-        static const int8_t CL[4] = {12, 12, 10, 8};
+        static const int8_t CELL[4] = {12, 12, 10, 8};
         int set[5], n = 5, j;
-        t_clen = CL[rnd(0, 3)];
+        t_clen = CELL[rnd(0, 3)];
         set[0] = 0;
         for (j = 1; j < n; j++) set[j] = rnd(1, 6) + (rnd(0, 3) == 0 ? 7 : 0);
         for (j = 0; j < t_clen; j++) {
@@ -602,11 +565,7 @@ static void t_voice(int t, const char *const *pre, int npre, float cut, float de
             p[8] = pl_clampf(p[8] * 0.5f, 40.0f, 16000.0f);
             p[5] = pl_clampf(p[5] - 0.15f, 0.0f, 1.0f);
         }
-        KIT(t, slot) = x;
-        SHAPE(t, slot).tune = (int8_t)key;
-        SHAPE(t, slot).dec = 0;
-        SHAPE(t, slot).tone = 0;
-        SHAPE(t, slot).to = (int8_t)(slot ^ 1);
+        kit_put(t, slot, &x, key);
     }
 }
 
@@ -791,7 +750,7 @@ static int broot(int c) { return c >= 4 ? c - 7 : c; }          /* a chord's roo
 
 static void drum_mask(int lane, uint8_t *m)      /* which of the bar's sixteenths a drum plays (on the page being made) */
 {
-    const track_t *d = &S.pat[Q.cur_slot].t[lane];
+    const track_t *d = &TRK(lane);
     const int g = trk_len(d), base = gen_page % trk_npages(d) * STEPS;
     int s;
     for (s = 0; s < STEPS; s++) m[s] = (uint8_t)(base + s < g && trk_step(d, base + s)->on);
@@ -1298,13 +1257,11 @@ static int wrong_drum(int t)
 }
 static void t_track(int t)
 {
-    track_t *tr = &S.pat[Q.cur_slot].t[t];
+    track_t *tr = &TRK(t);
     int s;
     t_harmony(0);
     if (wrong_drum(t)) {                             /* a drum still: this track gets its synths */
         t_kit(t, SHAPE(t == 0 ? 1 : 0, 0).tune);
-        S.kown[Q.cur_slot] = 1;
-        kit_send_slot(Q.cur_slot);
     }
     for (s = 0; s < STEPS; s++) tr->s0[s].on = 0;
     tr->len = STEPS;
@@ -1346,7 +1303,7 @@ static const style_t *drum_style(void)
 static void drum_sound(int role)         /* D's part: one of the style's sounds for that role */
 {
     const style_t *st = drum_style();
-    const char *const *pal = st->kit[role][0];
+    const char *const *pal = st->kit[role];
     int np = pal[2] ? 3 : pal[1] ? 2 : 1, n = find_factory(pal[rnd(0, np - 1)]);
     shape_t *sh = &SHAPE(TRK_PERC, role);
     if (n >= 0) KIT(TRK_PERC, role) = lab_factory(n);
@@ -1381,7 +1338,7 @@ static const struct { const char *style; uint8_t pct; uint32_t pats; } SUBST[] =
 
 static void sub_roll(int lane, const char *style)
 {
-    track_t *tr = &S.pat[Q.cur_slot].t[lane];
+    track_t *tr = &TRK(lane);
     const int len = tr->len ? tr->len : STEPS, role = lane - TRK_PERC;
     int list[NSUBS], n = 0, two[2], el[STEPS], ne = 0, first = 1, got = 0, k, s;
     for (k = 0; k < (int)(sizeof SUBST / sizeof SUBST[0]); k++)
@@ -1409,13 +1366,11 @@ static void roll_drum(int role);
 static void key_fit(int lane);
 static void roll_synth(int t)
 {
-    track_t *tr = &S.pat[Q.cur_slot].t[t];
+    track_t *tr = &TRK(t);
     srecipe_t r;
     int s, swing = STYLES[SET.rnd_style % NSTYLES].swing;
     if (wrong_drum(t)) {                             /* a drum still: this track gets its synths */
         syn_kit(t, SHAPE(t == 0 ? 1 : 0, 0).tune);
-        S.kown[Q.cur_slot] = 1;
-        kit_send_slot(Q.cur_slot);
     }
     if (!syn_rec[t]) syn_rec[t] = syn_pick(t);
     r = *syn_rec[t];
@@ -1516,7 +1471,7 @@ static void fill_page(step_t *p)
  * chords), a drum's phrase ending in a fill. A figure shorter than a bar just repeats to the end */
 static void fill_long(int lane, int len)
 {
-    track_t *tr = &S.pat[Q.cur_slot].t[lane];
+    track_t *tr = &TRK(lane);
     const int g = trk_len(tr), pages = (len + STEPS - 1) / STEPS;
     const uint8_t div = tr->div;
     step_t a[STEPS], p[STEPS];
@@ -1555,9 +1510,9 @@ static void fill_long(int lane, int len)
 
 void rnd_track(int lane)                 /* a lane, by its role; its length stays if it is over a bar */
 {
-    track_t *tr = &S.pat[Q.cur_slot].t[lane];
+    track_t *tr = &TRK(lane);
     const int len = trk_len(tr);
-    lk_clear_lane(Q.cur_slot, lane);     /* (new notes: no old locks on them) */
+    lk_clear_lane(CL.row[lane], lane);     /* (new notes: no old locks on them) */
     pl_memset(tr->pg, 0, sizeof tr->pg);
     gen_one(lane);
     if (len > STEPS) fill_long(lane, len);
@@ -1566,7 +1521,7 @@ void rnd_track(int lane)                 /* a lane, by its role; its length stay
 
 static void roll_drum(int i)                    /* i: the role, 0 kick 1 snare 2 hat 3 perc */
 {
-    track_t *tr = &S.pat[Q.cur_slot].t[TRK_PERC + i];
+    track_t *tr = &TRK(TRK_PERC + i);
     const style_t *st = drum_style();
     step_t base = step_default(i);
     int dens = SET.rnd_density, lvl = st->lvl[i], len = STEPS, use_euclid, hits = 0, rot = 0;
@@ -1578,8 +1533,6 @@ static void roll_drum(int i)                    /* i: the role, 0 kick 1 snare 2
         const int fam = factory_drum(&KIT(TRK_PERC, i));
         if (fam >= 0 && fam != i) {                  /* the wrong kind of drum for this part */
             drum_sound(i);
-            S.kown[Q.cur_slot] = 1;
-            kit_send_slot(Q.cur_slot);
         }
     }
     base.snd = (int8_t)i;
@@ -1727,8 +1680,6 @@ void rnd_kit(void)                       /* a style's kit: drums on D's parts, s
         lab_roll(lane_trk(t), lane_snd(t));
         if (t < TRK_PERC) SHAPE(t, 0).tune = (int8_t)key;
     }
-    S.kown[Q.cur_slot] = 1;
-    kit_send_slot(Q.cur_slot);
 }
 
 /* ------------------------------------------------------------ evolve
@@ -1759,7 +1710,7 @@ static uint32_t voice_of(const float *p, int tune, int *note0)   /* ... *note0: 
     uint32_t iv = 1;
     int midi = 60;
     if (lab_engine(p)) {
-        const int e = lab_model(p) - HORT_PLAITS, knob = (int)p[2];
+        const int e = lab_plaits(p), knob = (int)p[2];
         if (e >= 0) {
             midi = plts_base(e) + knob;
             if (lab_chord(p) >= 0) iv = CHORD_TONES[lab_chord(p)];
@@ -1788,13 +1739,13 @@ int rnd_note(const float *p, int tune, int pit)
  * minor scales the one holding most of what they sound (chords with all their notes), leaning to where the bass
  * starts and to a root and fifth that are played. One note counts at most three times a track, so a line hammering
  * one note does not decide alone. */
-static uint32_t ev_key(const pattern_t *pat, int *tonic)
+static uint32_t ev_key(int *tonic)
 {
     static const uint16_t SC[2] = {0x5AD, 0xAB5};          /* minor (preferred on a tie), major */
     int hist[12] = {0}, l, s, pc, root, m, hint = -1, best = -100000;
     uint32_t mask = SC[0];
     for (l = 0; l < TRK_PERC; l++) {
-        const track_t *tr = &pat->t[l];
+        const track_t *tr = &TRK(l);
         const int len = tr->len ? tr->len : STEPS;
         int count[12] = {0}, off;
         const uint32_t iv = ev_voice(l, &off);
@@ -1823,13 +1774,12 @@ static uint32_t ev_key(const pattern_t *pat, int *tonic)
 static void key_fit(int lane)
 {
     static const uint16_t FITS[2] = {0xAB5, 0x9AD};
-    const pattern_t *pat = &S.pat[Q.cur_slot];
-    track_t *tr = &S.pat[Q.cur_slot].t[lane];
+    track_t *tr = &TRK(lane);
     const int len = tr->len ? tr->len : STEPS;
     int hist[12] = {0}, l, s, pc, root, m, t, off, tonic = 0, first = -1, others = 0, lo = 99, hi = -99, best = 1000000, shift = 0;
     uint32_t iv, mask = 0xAB5, mine;
     for (l = 0; l < TRK_PERC; l++) {
-        const track_t *o = &pat->t[l];
+        const track_t *o = &TRK(l);
         if (l == lane) continue;
         iv = ev_voice(l, &off);
         for (s = 0; s < (o->len ? o->len : STEPS); s++) {
@@ -1846,7 +1796,7 @@ static void key_fit(int lane)
         lo = pl_mini(lo, trk_step(tr, s)[0].pit); hi = pl_maxi(hi, trk_step(tr, s)[0].pit);
     }
     if (!others || first < 0 || (lane >= TRK_PERC && lo == hi)) return;   /* (it sets the key; a perc on one pitch) */
-    (void)ev_key(pat, &tonic);
+    (void)ev_key(&tonic);
     iv = ev_voice(lane, &off);
     for (m = 0; m < 2; m++)
         for (root = 0; root < 12; root++) {
@@ -1896,21 +1846,20 @@ static int key_move(int pit, int off, uint32_t iv, uint32_t key, int n)
 }
 
 /* for the LFOs: is there a key to keep to? (B, S or M has notes) */
-static int has_line(const pattern_t *pat)
+static int has_line(void)
 {
     int l, s;
     for (l = 0; l < TRK_PERC; l++)
-        for (s = 0; s < (pat->t[l].len ? pat->t[l].len : STEPS); s++) if (trk_step(&pat->t[l], s)->on) return 1;
+        for (s = 0; s < (TRK(l).len ? TRK(l).len : STEPS); s++) if (trk_step(&TRK(l), s)->on) return 1;
     return 0;
 }
 int rnd_key_snap(int lane, int pit, int off)
 {
-    const pattern_t *pat = &S.pat[Q.cur_slot];
     const int want = pit + off, dir = off < 0 ? -1 : 1;
     uint32_t key, iv;
     int o, m, d, t;
-    if (!has_line(pat)) return want;
-    key = ev_key(pat, 0);
+    if (!has_line()) return want;
+    key = ev_key(0);
     iv = ev_voice(lane, &o);
     for (m = 0; m < 2; m++)                        /* the whole chord in the key; failing that, its root */
         for (d = 0; d <= 6; d++)
@@ -1922,12 +1871,11 @@ int rnd_key_snap(int lane, int pit, int off)
 }
 int rnd_chord_snap(int lane, int pit, int want)
 {
-    const pattern_t *pat = &S.pat[Q.cur_slot];
     const int at = pl_clampi((int)((float)want * (11.22f / 127.0f)), 0, 10);
     uint32_t key;
     int o, d, t;
-    if (!has_line(pat)) return want;
-    key = ev_key(pat, 0);
+    if (!has_line()) return want;
+    key = ev_key(0);
     (void)ev_voice(lane, &o);
     for (d = 0; d <= 10; d++)
         for (t = -1; t <= 1; t += 2) {
@@ -1938,7 +1886,7 @@ int rnd_chord_snap(int lane, int pit, int want)
     return -1;
 }
 
-uint32_t rnd_key_of(int slot) { return has_line(&S.pat[slot]) ? ev_key(&S.pat[slot], 0) : 0u; }
+uint32_t rnd_key_of(void) { return has_line() ? ev_key(0) : 0u; }
 
 int rnd_key_step(const float *p, int tune, uint32_t key, int pit, int dir)
 {
@@ -1969,11 +1917,11 @@ static int ev_set(int i, int s, int op, int arg) { Q.ev[i][s].op = (int8_t)op; Q
 
 /* B, S and M, each by its role. The first note of a line stays where and what it is for the bass, and is never
  * dropped for the others; no ratchets; every note brought in is in the key. */
-static int ev_line(const pattern_t *pat, int i)
+static int ev_line(int i)
 {
-    const track_t *tr = &pat->t[i];
+    const track_t *tr = &TRK(i);
     const int len = pl_mini(trk_len(tr), STEPS);
-    const uint32_t key = ev_key(pat, 0);
+    const uint32_t key = ev_key(0);
     int first = 0, off, tries, s;
     const uint32_t iv = ev_voice(i, &off);
     while (first < len && !tr->s0[first].on) first++;
@@ -2023,13 +1971,13 @@ static int ev_line(const pattern_t *pat, int i)
     return 0;
 }
 
-static int ev_mutate(const pattern_t *pat, int i)
+static int ev_mutate(int i)
 {
-    const track_t *tr = &pat->t[i];                        /* i: a lane */
+    const track_t *tr = &TRK(i);                        /* i: a lane */
     const int trk = i - TRK_PERC;                          /* a drum's role */
     int len = pl_mini(trk_len(tr), STEPS), tries, s;
     if (!ev_has_notes(tr, len)) return 0;
-    if (i < TRK_PERC) return ev_line(pat, i);
+    if (i < TRK_PERC) return ev_line(i);
     for (tries = 0; tries < 6; tries++) {
         int kind = rnd(0, 99);
         s = rnd(0, len - 1);
@@ -2069,20 +2017,19 @@ static const int EV_WEIGHT[NLANE] = {10, 12, 18, 8, 16, 22, 14};   /* by lane (B
 
 void ev_bar(uint32_t bar)
 {
-    const pattern_t *pat = &S.pat[Q.cur_slot];
     int every = 1 << Q.ev_every, phrase = every < 4 ? 4 : every * 2, i, s, n;
     if (!Q.ev_amt) { Q.ev_fill = 0; Q.ev_sub = 0; return; }
-    if (Q.ev_slot != Q.cur_slot) { pl_memset(Q.ev, 0, sizeof Q.ev); Q.ev_slot = Q.cur_slot; }
+    if (Q.ev_slot != (int)clips_key()) { pl_memset(Q.ev, 0, sizeof Q.ev); Q.ev_slot = (int)clips_key(); }
     /* the last bar of a phrase: a fill, the more evolve the likelier */
     Q.ev_fill = (int)(bar % (uint32_t)phrase) == phrase - 1 && Q.ev_amt >= 20 && rnd(1, 100) <= Q.ev_amt;
     /* past 60, now and then the phrase turns around (ev_turn): a tritone substitution, or past 85, where the key
      * is major and there are notes enough to carry four chords, Coltrane changes */
     Q.ev_sub = (int)(bar % (uint32_t)phrase) == phrase - 1 && Q.ev_amt > 60 && rnd(1, 100) <= (Q.ev_amt - 60) * 2;
-    if (Q.ev_sub && ev_key(pat, &Q.ev_tonic) == rot12(0xAB5, Q.ev_tonic) && Q.ev_amt > 85) {
+    if (Q.ev_sub && ev_key(&Q.ev_tonic) == rot12(0xAB5, Q.ev_tonic) && Q.ev_amt > 85) {
         int notes = 0;
         for (i = 0; i < TRK_PERC; i++) {
-            const int len = trk_len(&pat->t[i]);
-            for (s = len - 8; s < len; s++) notes += s >= 0 && trk_step(&pat->t[i], s)->on;
+            const int len = trk_len(&TRK(i));
+            for (s = len - 8; s < len; s++) notes += s >= 0 && trk_step(&TRK(i), s)->on;
         }
         if (notes >= 3) Q.ev_sub = 2;
     }
@@ -2096,7 +2043,7 @@ void ev_bar(uint32_t bar)
                     int o = Q.ev[i][s].op;
                     Q.ev[i][s].op = EV_NONE;
                     if (o == EV_FROM_L || o == EV_FROM_R) {   /* a slip goes back as a whole */
-                        int len = pl_mini(trk_len(&pat->t[i]), STEPS), f = (s + (o == EV_FROM_L ? -1 : 1) + len) % len;
+                        int len = pl_mini(trk_len(&TRK(i)), STEPS), f = (s + (o == EV_FROM_L ? -1 : 1) + len) % len;
                         if (Q.ev[i][f].op == EV_DROP) Q.ev[i][f].op = EV_NONE;
                     }
                 }
@@ -2105,7 +2052,7 @@ void ev_bar(uint32_t bar)
         int r = rnd(0, 99), t = 0;
         while (t < NLANE - 1 && r >= EV_WEIGHT[t]) { r -= EV_WEIGHT[t]; t++; }
         if (CH[lane_trk(t)].mute || (t >= TRK_PERC && snd_muted(TRK_PERC, t - TRK_PERC))) continue;
-        ev_mutate(pat, t);
+        ev_mutate(t);
     }
     {   /* the die shows a new face */
         int f = Q.ev_face;
@@ -2134,7 +2081,7 @@ static uint32_t ev_held(int from, int wide)   /* the original chord: what B S M 
     uint32_t held = 0;
     int l, k;
     for (l = 0; l < TRK_PERC; l++) {
-        const track_t *tr = &S.pat[Q.cur_slot].t[l];
+        const track_t *tr = &TRK(l);
         const int len = trk_len(tr);
         const step_t *m;
         int off, any = 0;
@@ -2170,7 +2117,7 @@ static const step_t *ev_turn(int ch, const track_t *tr, const step_t *e, int pla
     }
     iv = ev_voice(ch, &off);
     for (d = 1; d < TRK_PERC; d++)                            /* is anyone above the bass playing here? */
-        for (k = from; k < from + wide && k < len; k++) lead |= trk_step(&S.pat[Q.cur_slot].t[d], k)->on;
+        for (k = from; k < from + wide && k < len; k++) lead |= trk_step(&TRK(d), k)->on;
     pick = v.pit;
     for (d = -6; d <= 6; d++) {
         const int p = v.pit + d, pc = pc_of(p + off);
@@ -2203,7 +2150,7 @@ static const step_t *ev_varied(int ch, const track_t *tr, int play, int len)
     const step_t *o = trk_step(tr, play);
     const int in_bar = play % STEPS;                          /* (the changes are a bar's: over a long track too) */
     const int fill_at = len > STEPS ? in_bar - (STEPS - 4) : play - (len - 4);
-    int op = Q.ev_slot == Q.cur_slot ? Q.ev[ch][in_bar].op : EV_NONE, arg = Q.ev[ch][in_bar].arg;
+    int op = Q.ev_slot == (int)clips_key() ? Q.ev[ch][in_bar].op : EV_NONE, arg = Q.ev[ch][in_bar].arg;
     if (Q.ev_fill && fill_at >= 0 && (ch == TRK_PERC + 1 || ch == TRK_PERC + 2)) {   /* a fill: the snare builds, the hats roll */
         const step_t *m = o->on ? o : ev_model(tr, play, len);
         if (!m) return o;
@@ -2254,24 +2201,22 @@ static const step_t *ev_varied(int ch, const track_t *tr, int play, int len)
 int ev_any(void)
 {
     int i, s;
-    if (!Q.ev_amt || Q.ev_slot != Q.cur_slot) return 0;
+    if (!Q.ev_amt || Q.ev_slot != (int)clips_key()) return 0;
     for (i = 0; i < NLANE; i++) for (s = 0; s < STEPS; s++) if (Q.ev[i][s].op != EV_NONE) return 1;
     return 0;
 }
 
+/* dst < 0: into the clips playing; else into row dst, which holds them already */
 static int ev_commit(int dst, int clear)
 {
-    const pattern_t *src = &S.pat[Q.cur_slot];
-    pattern_t *out;
     static step_t nt[STEPS];
     int i, s, pg;
     if (!ev_any()) return 0;
-    if (dst != Q.cur_slot) pattern_copy(dst, Q.cur_slot);   /* a new pattern: the notes and the kit, then the variation on top */
-    out = &S.pat[dst];
     for (i = 0; i < NLANE; i++) {
-        const track_t *tr = &src->t[i];
+        const track_t *tr = &TRK(i);
+        track_t *out = dst < 0 ? &TRK(i) : &S.pat[dst].t[i];
         int len = trk_len(tr), f = Q.ev_fill, sub = Q.ev_sub;
-        Q.ev_fill = 0; Q.ev_sub = 0;                          /* a fill and a turnaround are moments, not the pattern */
+        Q.ev_fill = 0; Q.ev_sub = 0;                          /* a fill and a turnaround are moments, not the clip */
         for (pg = 0; pg < trk_npages(tr); pg++) {
             int any = 0;
             for (s = 0; s < STEPS; s++) {
@@ -2281,7 +2226,7 @@ static int ev_commit(int dst, int clear)
                 else { nt[s] = *trk_step(tr, at); nt[s].on = 0; }
                 any |= nt[s].on | trk_step(tr, at)->on;
             }
-            if (any) (void)trk_page_put(&out->t[i], pg, nt);
+            if (any) (void)trk_page_put(out, pg, nt);
         }
         Q.ev_fill = f; Q.ev_sub = sub;
     }
@@ -2289,20 +2234,23 @@ static int ev_commit(int dst, int clear)
     return 1;
 }
 
-int ev_keep(void) { return ev_commit(Q.cur_slot, 1); }
+int ev_keep(void) { return ev_commit(-1, 1); }
 
-int ev_save_new(void)                                         /* -1: nothing to keep, -2: no free pattern, -3: no room */
+int ev_save_new(void)                        /* -1: nothing to keep, -2: no free row */
 {
-    int k, dst = -1;                                          /* the variation if one runs, else the pattern as it is
-                                                               * (a roll on the RANDOM page, kept as a new pattern) */
-    if (!ev_any() && !pattern_has_notes(Q.cur_slot)) return -1;
-    for (k = 1; k < SLOTS; k++) {
+    int k, l, dst = -1, notes = 0;           /* the variation if one runs, else the clips as they are (a roll on the
+                                              * RANDOM page, kept as a row of its own) */
+    for (l = 0; l < NLANE; l++) notes |= clip_has_notes(CL.row[l], l);
+    if (!ev_any() && !notes) return -1;
+    for (k = 1; k < SLOTS && dst < 0; k++) {
         int c = (Q.cur_slot + k) % SLOTS;
-        if (!pattern_has_notes(c)) { dst = c; break; }
+        for (l = 0; l < NLANE && CL.row[l] != c; l++) {}
+        if (l == NLANE && !pattern_has_notes(c)) dst = c;
     }
     if (dst < 0) return -2;
     undo_touch(U_PATTERN, dst, 0);
-    if (ev_any()) return ev_commit(dst, 0) ? dst : -3;
-    pattern_copy(dst, Q.cur_slot);
+    pattern_copy(dst, Q.cur_slot);           /* the last row launched, then the parts that are elsewhere */
+    for (l = 0; l < NLANE; l++) if (CL.row[l] != Q.cur_slot) (void)clip_copy(dst, CL.row[l], l);
+    if (ev_any()) (void)ev_commit(dst, 0);
     return dst;
 }

@@ -262,8 +262,9 @@ int g_text(const char *s, int x, int y, int c)
     for (; *s; s++) {
         int i = rb_index((unsigned char)*s), r;
         if (i < 0) continue;
+        const unsigned sl = RB_SLOT[i];
         for (r = 0; r < RB_H; r++) {
-            uint16_t bits = RB_ROWS[i][r];
+            unsigned bits = sl & 0x80u ? RB_ROW16[sl & 0x7Fu][r] : RB_ROW8[sl][r];
             int k = 0;
             while (bits) {
                 if (bits & 1u) {
@@ -292,20 +293,18 @@ int g_text_w(const char *s)
 void g_text_r(const char *s, int xr, int y, int c) { g_text(s, xr - g_text_w(s), y, c); }
 void g_text_c(const char *s, int xc, int y, int c) { g_text(s, xc - g_text_w(s) / 2, y, c); }
 
-void g_icon(const char *const rows[], int nrows, int x, int y, int sc, int c)
+void g_icon(const void *rows, int nrows, int x, int y, int sc, int c)
 {
-    int r;
-    for (r = 0; r < nrows; r++) {
-        const char *p = rows[r];
-        int k = 0;
-        while (p[k]) {
-            if (p[k] == '#') {
-                int k2 = k;
-                while (p[k2 + 1] == '#') k2++;
-                g_fill(x + k * sc, y + r * sc, (k2 - k + 1) * sc, sc, c);
-                k = k2;
-            }
-            k++;
+    const uint8_t *r8 = (const uint8_t *)rows;
+    const uint16_t *r16 = (const uint16_t *)rows;
+    int r, k, k2;
+    for (r = 0; r < nrows; r++) {                    /* nrows is the width too: 8 (uint8_t rows) or 12 (uint16_t) */
+        const unsigned bits = nrows > 8 ? r16[r] : r8[r];
+        for (k = 0; k < nrows; k++) {
+            if (!(bits >> (nrows - 1 - k) & 1)) continue;
+            for (k2 = k; k2 + 1 < nrows && (bits >> (nrows - 2 - k2) & 1); k2++) { }
+            g_fill(x + k * sc, y + r * sc, (k2 - k + 1) * sc, sc, c);
+            k = k2;
         }
     }
 }
@@ -324,11 +323,9 @@ char *g_itoa(int v, char *buf)
     return buf;
 }
 
-char *g_fmt(char *buf, int cap, const char *fmt, ...)
+char *g_vfmt(char *buf, int cap, const char *fmt, va_list ap)
 {
-    va_list ap;
     int o = 0;
-    va_start(ap, fmt);
     for (; *fmt && o < cap - 1; fmt++) {
         if (*fmt != '%') { buf[o++] = *fmt; continue; }
         fmt++;
@@ -356,6 +353,19 @@ char *g_fmt(char *buf, int cap, const char *fmt, ...)
         }
     }
     buf[o] = 0;
+    return buf;
+}
+char *g_fmt(char *buf, int cap, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    g_vfmt(buf, cap, fmt, ap);
     va_end(ap);
     return buf;
 }
+__attribute__((noinline)) void g_fill_ink(int x, int y, int w, int h) { g_fill(x, y, w, h, C_INK); }
+__attribute__((noinline)) void g_fill_paper(int x, int y, int w, int h) { g_fill(x, y, w, h, C_PAPER); }
+__attribute__((noinline)) void g_line_ink(int x0, int y0, int x1, int y1) { g_line(x0, y0, x1, y1, C_INK); }
+__attribute__((noinline)) void g_line_paper(int x0, int y0, int x1, int y1) { g_line(x0, y0, x1, y1, C_PAPER); }
+__attribute__((noinline)) int g_caps_ink(const char *s, int x, int y, int sc) { return g_caps(s, x, y, sc, C_INK); }
+__attribute__((noinline)) int g_caps_paper(const char *s, int x, int y, int sc) { return g_caps(s, x, y, sc, C_PAPER); }

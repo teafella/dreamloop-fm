@@ -4,12 +4,46 @@ Newest first.
 
 ## Next
 
+- **WAVE engine (VOICE "wave"):** a wavetable voice with InfeKt-FM1's 62 designed waves plus sine, saw and square, and twelve
+  knobs: TUNE, DECAY, WAVE, MORPH (to the saw, the square or the next wave, live), PW (the width of the pulse the saw's MORPH goes
+  to), O2 (a second oscillator: sine, triangle, saw or pulse, band-limited), O2 SHP, SUB, XMOD (FM from osc 2 into osc 1 above 0, hard
+  sync of osc 2 to osc 1 below), O2 TUN, DETUNE and UNISON (two more copies of osc 1). It is on the first three tracks only (B S M),
+  never on a drum track. (Called "wave" because "synth" is already a VOICE.) Locks, LFOs and the matrix reach WAVE, MORPH, PW, O2,
+  O2 SHP and SUB; envelope 2 reaches all twelve. There is no third oscillator: the sub is the only voice below osc 1.
+- **A notch filter:** a new filter type after the shelves (filter 1, one more click right of "hi shelf") and a seventh place on filter 2.
+- **Chorus and phaser are send effects, one send each per sound** (EDIT, OUT: CHORUS and PHASER, where the per sound EQ was; locks and LFOs reach them). The page's first knob is the RETURN. **The per sound EQ is gone**: the factory sounds that used it have a bell filter instead (filter 1 for the drums, filter 2 for the synths), and the bell's resonance is now its gain, -18 to +18 dB, flat in the middle. An old song's EQ settings are dropped.
+- **The Compressor page moved from FX to GLO, as its second page** (MIX, Compressor, Spectrum, Imager, Setup). FX again now goes Delay, Reverb, Distortion, Chorus, Phaser.
+- **Three new FX pages after Reverb: DISTORTION** (9 types), **CHORUS** and **PHASER**, ported from InfeKt-FM1. They sit on the
+  master, DIST and CHORUS before the reverb, PHASER after it, and cost nothing while off. Settings are the song's; older songs load with all off.
+- **Mod matrix, the third LFO page** (LFO, again LFO 2, again MATRIX): six slots per clip, each a source (LFO 1, LFO 2, velocity,
+  note, random per note), a target (as the LFOs') and a bipolar amount. A note carries at most 6 sound modulations, shared with the LFOs.
+- **The comb filter only works on B S M now** (its buffers shrank to save RAM); a drum with comb in an old song plays unfiltered.
+- The page LEDs of COMP and MIX showed the wrong button; fixed.
+- A personal build can add converted InfeKt patches as presets (`tools/infekt_presets.py`, into the git-ignored `app/hort_private/`; never in git or the browser build).
+
+- **Setup is the last GLO page**: GLO goes Mix, Spectrum, Imager, Setup, then Mix again.
+- **A slightly late unmute still makes the bar:** bring a stopped clip back within a bar's first 4 steps and it joins at
+  once, in time, as if you had cued it before the bar.
+- Clips: the cursor's row is framed like the picked column, no longer inverted, so a clip always looks the same.
+- Song page: OCT- and OCT+ both go to Clips, as SEQ does, with the playing row's clips going on.
+- No more clicks when a note lands on a voice that keeps going (a sliding ACID, SKIN, the Plaits engines), or on
+  a sound with slide on.
+- **The Patterns page is now Clips:** every part (B S M and the drums K S H P) has its own clip in each of the 16 rows,
+  named B1, S2 and so on, with its own steps, sound, mix, sends and LFOs. Part keys launch one clip in the cursor's row
+  (KNOB 4; the picked track's column is framed) when that part's clip has played out, or stop the part (muted, at the clip's end) if it is already playing it; hold MUTE: clear the picked track's clip; a clip lasts until its longest sub-sequence has run; on Clips, KNOB 2 duplicates a clip; on Clips and Song, KNOB 3 picks the track and SELECT is the tempo (rows are no longer moved), and MUTE stops a clip at once and restarts it on the next bar; a launched clip's own LFOs start over with it; in keyboard mode the drawn keyboard names the white keys' notes; D does nothing on Clips and Song; the white keys launch whole rows, all parts together when the longest
+  clip playing has played out. A song row picks a
+  clip for every part (KNOB 3 the part, KNOB 2 its clip, KNOB 1 the repeats). Songs made before load and sound the same. An older version
+  playing a new song uses the bass's row for all parts.
+- **The firmware is nearly out of flash,** so the screens' and controls' code is now built for size first (no inlining, no
+  loop hoisting). The sound code is built as before.
+- **Hold a step, tap an empty one: it is copied there,** with its locks. Tap more empty steps to copy again. Tapping a step
+  that is already on still selects both, as before.
 - **The randomizer never sets a step's Chance:** what it used to leave to chance (ghost notes, repeats, extra hits) is now a
   sub-sequence that plays in one of every two loops, and ratchets as before, so a roll sounds the same every time round.
   Chance is still yours to set by hand.
 - **The Imager opens on Polar Sample;** knob 4 swaps to the Lissajous trace.
-- **Note names in the steps:** on the step pages of B, S and M the square in each step shows the note's name and octave (C4, D#3, A5 ...; pitch 0 is C4)
-  as well as its height for the page's value. Drums keep the plain square.
+- **Note names in the steps:** on the step pages of every track, drums too, the square in each step shows the note's name and octave (C4, D#3, A5 ...; pitch 0 is C4)
+  as well as its height for the page's value.
 - **The filter TYPE knobs start at off:** off is the leftmost place on both filters (and for locks and LFOs on the type),
   and one click right is low pass, then band, high, bell, comb, the vowels, lpg and the shelves. Songs keep their filters.
 - **A channel's key + OCT- / OCT+ changes its length** in step mode, as OCT does on TRACKS: OCT+ doubles it (the steps and their

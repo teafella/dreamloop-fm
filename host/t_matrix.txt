@@ -1,0 +1,37 @@
+# The matrix (the third LFO page): six slots a lane, source / target / amount, stored with the clip. B's slot 1: velocity
+# to LEVEL; slot 2: its LFO 1 to PITCH. A louder step stays louder, the LFO moves the pitch. Round trip through a save.
+wait 4600
+tap LFO
+tap LFO
+tap LFO
+wait 200
+shot matrix_empty
+tap K
+wait 100
+turn K3 3
+turn K2 2
+turn K4 10
+wait 100
+mtx
+shot matrix_slot1
+turn K1 1
+turn K2 -2
+turn K3 1
+turn K4 -4
+wait 100
+mtx
+shot matrix_slot2
+tap P
+wait 100
+tap S2
+wait 100
+shot matrix_drums
+tap LFO
+wait 100
+shot lfo_again
+songtrip
+mtx
+tap PLAY
+hitlog 6
+wait 2200
+tap PLAY

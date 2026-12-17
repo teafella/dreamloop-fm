@@ -53,8 +53,8 @@ static const float EYE[2][8] = {{-48.0f, -42.1f, -79.5f, -12.0f, -129.3f, -13.2f
 static void pen(float x, float y)
 {
     int px = (int)pl_floorf(x), py = (int)pl_floorf(y);
-    g_fill(px - 1, py, 3, 1, C_PAPER);
-    g_fill(px, py - 1, 1, 3, C_PAPER);
+    g_fill_paper(px - 1, py, 3, 1);
+    g_fill_paper(px, py - 1, 1, 3);
 }
 
 static void face(float turn, float ring, float eyes)     /* turn in radians; ring, eyes: how much is drawn, 0..1 */
@@ -84,7 +84,7 @@ static void wide_m(int x, int y, int sc)         /* the small font's 3 wide M re
     int r, k;
     for (r = 0; r < 5; r++)
         for (k = 0; k < 5; k++)
-            if (ROW[r] >> (4 - k) & 1) g_fill(x + k * sc, y + r * sc, sc, sc, C_PAPER);
+            if (ROW[r] >> (4 - k) & 1) g_fill_paper(x + k * sc, y + r * sc, sc, sc);
 }
 
 static void draw_frame(void)
@@ -114,16 +114,16 @@ static void draw_frame(void)
                 int y = wy + (int)((1.0f - expo_out(t)) * 3.0f + 0.5f);
                 char ch[2] = {WORD[i], 0};
                 if (WORD[i] == 'M') wide_m(lx, y, ws);
-                else g_caps(ch, lx, y, ws, C_PAPER);
+                else g_caps_paper(ch, lx, y, ws);
             }
         }
         {
             int lw = (int)(WORD_W * ws * expo_out(phase(T_HIT + 18, T_HIT + 32)) + 0.5f);
-            if (lw > 0) g_fill(wx, wy + 5 * ws + 7, lw, 1, C_PAPER);
+            if (lw > 0) g_fill_paper(wx, wy + 5 * ws + 7, lw, 1);
         }
         {   /* a small FM, raised, after the wordmark (2.0.2) */
             float t = phase(T_HIT + 20, T_HIT + 26);
-            if (t > 0.0f) g_caps("FM", wx + WORD_W * ws + 4, wy + (int)((1.0f - expo_out(t)) * 3.0f + 0.5f), 2, C_PAPER);
+            if (t > 0.0f) g_caps_paper("FM", wx + WORD_W * ws + 4, wy + (int)((1.0f - expo_out(t)) * 3.0f + 0.5f), 2);
         }
         {   /* the two lines typed out, spaced to the wordmark's width (2.0.2) */
             int n = (int)((f - (T_HIT + 20)) / 0.6f), k = 0, line = 0, col = 0, w = WORD_W * ws;
@@ -135,7 +135,7 @@ static void draw_frame(void)
                     int gaps = line ? 11 : 12;
                     int x = wx + (col * (w - 6) * 2 + gaps) / (2 * gaps), y = wy + 5 * ws + 14 + line * 14;
                     if (*c == 'M') wide_m(x - 2, y, 2);
-                    else g_caps(ch, x, y, 2, C_PAPER);
+                    else g_caps_paper(ch, x, y, 2);
                 }
                 col++;
             }
@@ -180,7 +180,7 @@ void splash_overlay(void)                    /* six bands slide off to alternati
         float t = ease_in(clamp01((a - b * 1.5f) / 13.0f));
         if (t < 1.0f) {
             int dir = (b % 2 == 0) ? -1 : 1, x = (int)pl_floorf(dir * t * 250.0f + 0.5f);
-            g_fill(x, b * 40, GW, 40, C_INK);
+            g_fill_ink(x, b * 40, GW, 40);
         }
     }
 }

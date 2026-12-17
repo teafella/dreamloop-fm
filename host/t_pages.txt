@@ -43,6 +43,9 @@ wait 300
 shot lib
 tap GLO
 tap GLO
+tap GLO
+tap GLO
+tap GLO
 wait 300
 shot setup
 tap OCT-

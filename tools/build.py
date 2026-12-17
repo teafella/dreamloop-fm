@@ -37,7 +37,7 @@ APP_SLOT = fm1pkg_make.APP_SLOT
 LOADER_LOAD = 0x01C0A800
 LOADER_NAME = b"usb_hid_ota.bin"    # the file name the SPL looks for
 DOCKER_IMAGE = os.environ.get("JIELI_DOCKER_IMAGE", "debian:bookworm-slim")
-CFLAGS = ["-Os", "-ffunction-sections", "-fno-builtin", "-Wall", "-Wno-unused-function"]
+CFLAGS = ["-Os", "-ffunction-sections", "-fdata-sections", "-fno-builtin", "-Wall", "-Wno-unused-function"]
 # the AC79's single-precision FPU, as fm1-base builds its float DSP: no fused multiply-add
 FPU = ["-mcpu=r3", "-mfprev1", "-ffp-contract=off"]
 LINE = re.compile(r"^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2} )+)\s*\t(.*)$")
@@ -57,6 +57,11 @@ APP_UNITS = ["pl_engine.c", "pl_hort.c", "pl_plaits.cpp", "pl_lxr.c", "pl_gfx.c"
              "pl_pages.c",
              "pl_store.c", "pl_ui.c", "pl_draw.c", "pl_splash.c", "pl_grid.c", "pl_sync.c", "pl_main.c"]
 OS_UNITS = {"pl_engine.c", "pl_hort.c", "pl_plaits.cpp", "pl_lxr.c"}   # the audio: -Os (all -Oz costs ~60% more DSP load)
+# the units that neither make sound nor draw pixels also give up speed they do not need: no inlining, no loop
+# hoisting or strength reduction (flash)
+SMALL = [a for o in ("-inline-threshold=0", "-enable-gvn-hoist", "-enable-tail-merge=1", "-tail-merge-size=2",
+                     "-disable-machine-licm", "-disable-lsr",
+                     "-disable-block-placement") for a in ("-mllvm", o)]
 FAST_UNITS = set()                    # units compiled -O2, for flash space left over (watch the DSP load)
                                       # speed first again: {"pl_engine.c", "pl_hort.c", "pl_plaits.cpp", "pl_lxr.c"}
 # Plaits (C++): no run-time, and app/plaits/shim for the two C library functions it needs
@@ -268,6 +273,8 @@ def build_app():
         objs.append(OUT / "fm1_cpu1.o")
     for u in APP_UNITS:
         f = [("-O2" if x == "-Oz" else x) for x in flags] if u in FAST_UNITS else [("-Os" if x == "-Oz" else x) for x in flags] if u in OS_UNITS else flags
+        if u not in OS_UNITS and u != "pl_gfx.c":
+            f = [*f, "-DPL_SHARE", *SMALL]
         obj = OUT / (Path(u).stem + ".o")
         units.append(("cc", *f, *(CXXFLAGS if u.endswith(".cpp") else []), "-c", APP / u, "-o", obj))
         objs.append(obj)

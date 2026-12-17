@@ -67,7 +67,7 @@ keys, and the knob bar at the bottom shows what KNOB 1–4 do on the page you ar
 
 | Control | Function |
 |---|---|
-| White keys | the 16 steps: tap = note on/off; hold a step and turn a knob = edit it (length, ratchet, chance, sub-sequence, locks) |
+| White keys | the 16 steps: tap = note on/off; hold a step and turn a knob = edit it (length, ratchet, chance, sub-sequence, locks); hold a step and tap an empty one = copy it there (with its locks) |
 | Black keys B S M D | pick a track: bass, synth, melody, drum machine (stopped you hear it; running: silent); with REC play live (lands on the next step, one recording = one undo) |
 | Black keys K S H P | the drum machine's four drums (kick, snare, hat, perc) from any track, each with its own steps. D picks all four at once |
 | X (dimly lit) | mute, press again to play (X + a track key: mute that track); on D a tap mutes the picked drum, X + D all of D |
@@ -80,7 +80,7 @@ keys, and the knob bar at the bottom shows what KNOB 1–4 do on the page you ar
 | HOME held | page overview (4 × 4): SELECT chooses, releasing HOME jumps there, or press a white key |
 | PLAY / REC | start/stop, record |
 | FX held | the white keys become the 16 punch-in effects, on any page; KNOB 4 sets the strength of the held effect |
-| SCL | tap: keyboard mode on / off, on any page (below). Held: a key moves the selected track's whole sequence so its root (the note of its first step, lit; the key's other notes glow dimly, and the keys move to its octave when it leaves them) lands on that key; OCT- / OCT+ shift it an octave |
+| SCL | tap: keyboard mode on / off, on any page (below). The keyboard drawn at the bottom then names the white keys' notes. Held: a key moves the selected track's whole sequence so its root (the note of its first step, lit; the key's other notes glow dimly, and the keys move to its octave when it leaves them) lands on that key; OCT- / OCT+ shift it an octave |
 
 **Parameter locks.** Hold a step and turn: ALGORITHM sets its level; on Filter, ADSR, Synth and Mix pages any value, for
 that step only; PRESETS (or voice / model) gives the step another sound. A held step shows each value as it will play,
@@ -99,9 +99,9 @@ OCT- / OCT+ walk them, or hold HOME for the overview.
 | **LFO** | LFO 1; again LFO 2 (two on every track, and every pattern has its own). KNOB 1 target, then shape, rate, depth. D's drums each have their own: hold a drum key and turn. Targets reach every sound setting, the sends and the punch-ins. Unmuting a track or drum restarts its own LFOs on the nearest bar line (in a bar's second half: the next one), so a little early or late is the same |
 | **EDIT** | the voice's own parameters, a scope above the knobs. Tap EDIT for the next page, or hold EDIT and turn a knob to go either way |
 | **ARP / Random** | the pattern dice (below) |
-| **FX** | punch-ins. FX again: **Delay** (time, feedback, tone, amount). FX again: **Reverb** (room, decay, tone, amount). FX again: **Compressor** (comp, attack, release, gain). These three are the master's: a track's own sends are on MIX |
-| **GLO (Mix)** | the sum: level, compressor, drive, reverb (amount: right ROOM, left SPACE), with the B S M D rail. Tap a track or drum for its pan, drive, delay and reverb send; tap again for the sum. GLO again: **Setup**. Again: the final mix as a **spectrum**. Again: the **Imager** page, the master's stereo image; tap B S M or a drum key to see that track or drum alone (D itself is its kick: no pan, width or Stereoize on D as a whole); tap it again: the master. Knob 1 pans it (on the master, which has no pan, it is **Bass mono**: OFF on the left, then a smooth sweep of crossovers from 40 to 300 Hz, below which everything becomes mono, by a 24 dB/octave high-pass on the side signal only, so the mid and the sum to mono do not change; 120 to 150 Hz is the usual choice), knob 2 is its **Mid/Side** balance (the stereo width: 0 is mono, 100 as it is, 200 double), knob 3 **Stereoize** (a decorrelated copy of the mid in the side, so a mono sum stays as it was); with the master showing they work on the whole mix. Knob 4 swaps the readout between **Polar Sample** (the first view: a dot per sample on a half disc, inside the 45 degree lines in phase, outside out of phase) and a Lissajous trace. ALGORITHM is level, as ever |
-| **Patterns** | 16 patterns; tap one to play it, hold one and press another to copy, hold one and press ENV to give it its own kit |
+| **FX** | punch-ins. FX again: **Delay** (time, feedback, tone, amount). FX again: **Reverb** (room, decay, tone, amount). FX again: **Distortion** (a master effect: type, amount, mix, level), **Chorus** and **Phaser** (send effects: a sound's CHORUS and PHASER knobs on its EDIT page's OUT column send it in; the page's RETURN is how much comes back; saved with the song). Delay and reverb are the master's too: a track's own sends are on MIX |
+| **GLO (Mix)** | the sum: level, compressor, drive, reverb (amount: right ROOM, left SPACE), with the B S M D rail. Tap a track or drum for its pan, drive, delay and reverb send; tap again for the sum. GLO again: the **Compressor** page (comp, attack, release, gain). Again: the final mix as a **spectrum**. Again: the **Imager** page, the master's stereo image; tap B S M or a drum key to see that track or drum alone (D itself is its kick: no pan, width or Stereoize on D as a whole); tap it again: the master. Knob 1 pans it (on the master, which has no pan, it is **Bass mono**: OFF on the left, then a smooth sweep of crossovers from 40 to 300 Hz, below which everything becomes mono, by a 24 dB/octave high-pass on the side signal only, so the mid and the sum to mono do not change; 120 to 150 Hz is the usual choice), knob 2 is its **Mid/Side** balance (the stereo width: 0 is mono, 100 as it is, 200 double), knob 3 **Stereoize** (a decorrelated copy of the mid in the side, so a mono sum stays as it was); with the master showing they work on the whole mix. Knob 4 swaps the readout between **Polar Sample** (the first view: a dot per sample on a half disc, inside the 45 degree lines in phase, outside out of phase) and a Lissajous trace. Again: **Setup**, always the last GLO page. ALGORITHM is level, as ever |
+| **Clips** | 16 rows of clips, one for each part (see below) |
 | **Song** | a list of rows (see below) |
 | **Setup** | clock sync, USB out, palette, MIDI notes channel and more |
 
@@ -124,16 +124,28 @@ peaks. It all sits last in the chain, after the punch-ins, delay and reverb; onl
 detector is RMS and does not hear below about 90 Hz. The picture is its curve with the sound on it, and the gain taken
 off over the last moments. The settings are the song's.
 
-**Song mode is a list.** Each row is a pattern, how many times it plays (1 to 16) and its own mutes, up to 99 rows.
-KNOB 1 or a white key: the pattern; KNOB 2: repeats; KNOB 3: move the row; KNOB 4: pick a row (past the last, two clicks
+**Clips.** The second SEQ page is a grid: a column for each part (B S M, then the drums K S H P) and 16 rows. A clip is
+named by its part and row (B1, S2 ...) and keeps its own steps and locks, sound, mix and sends, and LFOs. KNOB 4 moves the
+row cursor, KNOB 3 the column (the track), SELECT the tempo, KNOB 2 copies the picked clip into its part's first empty one and launches that (two clicks); the picked track's column is framed (D has no clips of its own and can't be picked here). MUTE stops the picked track's clip at once, and again brings it back from its start on the next bar (within a bar's first 4 steps: at once, in time, as if cued before the bar; a part's key tap the same); hold it to clear the picked track's clip in that row. A launched clip's own LFOs start over with it (those for all tracks run on). A short tap of a part's key launches its clip in that row (held: it only picks the track) (D does nothing); where that clip is already playing, the
+key stops the part when the clip has played out (the key again launches it back). A stopped part is a muted one, and
+launching a clip or a row unmutes. The white keys launch whole rows, left to right
+being rows 1 to 16. While it plays, a launched row comes in all together, on the bar line where the longest clip playing
+has played out; a single clip launched comes in when its own part's clip has played out; stopped, both at once. An empty
+clip silences its part. Hold a white key and tap another to copy a row; hold a part's key and tap a white key to copy
+that one clip from the cursor's row. CLEAR held clears the cursor's row, or with a part's key held that clip. The editing
+pages always edit the clip the picked part is playing, named at the top of the screen. D's own mix and LFO, swing, the
+recorded punch-ins and the LFOs for all tracks belong to rows.
+
+**Song mode is a list.** Each row says which clip every part plays, how many times it plays (1 to 16) and its own mutes,
+up to 99 rows. KNOB 3 picks a part, KNOB 2 its clip, SELECT the tempo; a white key sets all seven; OCT- or OCT+ (like SEQ): Clips, with the song off and the playing row's clips looping on; KNOB 1: repeats; a clip is as long as its track, or as it takes its longest sub-sequence to run; KNOB 4: pick a row (past the last, two clicks
 add a copy). B S M D and K S H P mute for that row. Tap C inserts a copy below; hold C deletes the row. The song's length
-shows beside the title. Whichever of Song and Patterns you opened last is what plays. Outside song mode, SEQ held and a white key picks that pattern from any page. Hold SEQ on the song page for fill
+shows beside the title. A row lasts as long as the longest of its clips. Launching a clip ends song mode. Outside song mode, SEQ held and a white key launches that row from any page. Hold SEQ on the song page for fill
 song and more.
 
 **Keyboard.** Tap SCL on any page to switch between step mode (the white keys are the steps) and keyboard mode (a message says
 which; the screen stays). In keyboard mode the 27 keys play the selected track chromatically, OCT- / OCT+ shift an octave
 (±3). On HOME and ARP a key sets the note of the selected step instead (SELECT moves it). With REC on and playing, notes
-land on the nearest step with their pitch. FX held still fires punch-ins. PATTERNS, SONG and the library keep their keys.
+land on the nearest step with their pitch. FX held still fires punch-ins. CLIPS, SONG and the library keep their keys.
 
 **The dice (ARP).** Tap ARP to roll the notes of the picked track or drum; hold it for a new sound on it
 (D: all four drums; M also gets perc sounds). Styles: four, break, euclid, electro,
@@ -171,13 +183,14 @@ Knob 1 of the Synth page (VOICE) picks the kind of sound, knob 2 what it offers:
 | analog | K808 K909 S808 S909 C808 C909 HATC HATO CYMB COWB TOM CONGA RIM CLAVE ACID SKIN |
 | trx | BDTRX B2TRX SDTRX TMTRX CGTRX CPTRX RSTRX CBTRX CLTRX CHTRX OHTRX CYTRX SHTRX |
 | efm | BDEFM SDEFM TMEFM CPEFM RSEFM CBEFM HHEFM CYEFM FM |
+| wave | a wavetable: 62 designed waves, sine, saw, square, with MORPH, PW, a second oscillator, FM, sync, unison and SUB (B S M only) |
 | plaits | VA WSHAPE FM GRAIN ADDTV WTABLE CHORD SPEECH · SWARM NOISE PARTCL STRING MODAL BD SD HH · VAVCF PDIST 6OP-A 6OP-B 6OP-C TERRN STRMCH CHIP |
 | lxr | drum, snare, cymbal, hihat, openhat (its settings on their own pages, each an LFO target) |
 
 Any sound slot can be a synth that plays notes: the steps' Note and Octave play the melody, and Bend and Rate become the
 filter accent per step. There are 12 synth presets after the percussion, and every preset shows its role and where it
 comes from when you browse with PRESETS. The filters take low, band, high, bell, comb, five vowels, low pass gate, low and
-high shelf, or off; ENV 2 can aim at either cutoff or resonance, pitch, level, pan, drive, noise, EQ and the engine's own
+high shelf, notch, or off; ENV 2 can aim at either cutoff or resonance, pitch, level, pan, drive, noise, EQ and the engine's own
 knobs.
 
 The LXR kits and its sampled attack clicks are **not part of this repository**. `python3 -I tools/gen_lxr.py <Elixir
@@ -296,6 +309,11 @@ GPL-3.0-only (see `LICENSE`).
   Emilie Gillet), both MIT (`LICENSES/`). Its samples are not included. The TRX and EFM voices were tuned by their author
   against measurements of an emulator; no Machinedrum code or data is in them, and neither Hortator nor PlayLoop is
   affiliated with Elektron.
+- WAVE voice, DIST / CHORUS / PHASER pages and the mod matrix (`app/hort/dm_wtab.c`, `app/pl_mfx.c`): ported from
+  [InfeKt-FM1](https://github.com/j0kerpack/InfeKt-FM1) by J0KERPACK, GPL-3.0-only. InfeKt's factory patches are the work of
+  Manuel Schleis (Vengeance Sound), Alan Marcero and Sete, shared with InfeKt by permission, not under the GPL: they are not
+  in this repository. `tools/infekt_presets.py` converts them for a personal build into `app/hort_private/` (ignored by
+  git, left out of the browser build); do not commit or publish that folder.
 - Plaits and stmlib (`app/plaits/`, made by `tools/vendor_plaits.py`): Emilie Gillet, MIT (`LICENSES/`)
 - LXR voices (`app/pl_lxr.c`, `app/lxr/`): ported from [Elixir](https://github.com/dmajka/elixir) (GPL-3.0), itself a port
   of the LXR-02 firmware, Copyright (C) 2012-2026 Erica Synths, which builds on Julian Schmidt's Sonic Potions LXR

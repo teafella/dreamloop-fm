@@ -67,13 +67,13 @@ const def_t DEF[PLTS_N] = {
     {"STRMCH", 0, 48, 20, 64, 40, 0.8f, 0.8f}, {"CHIP", 0, 48, 30, 40, 64, 0.5f, 0.5f},
 };
 
-#define NONE {"-", HF_INT, 0, 0, 0, 0, 0}
-#define PCT(l, d) {l, HF_PCT, 0, 127, d, 0, 0}
-#define TUNE {"TUNE", HF_SEMI, -24, 24, 0, 0, 0}
+#define NONE {"-", HF_INT, 0, 0, 0}
+#define PCT(l, d) {l, HF_PCT, 0, 127, d}
+#define TUNE {"TUNE", HF_SEMI, -24, 24, 0}
 #define OSC(h, t, m) {TUNE, PCT("DECAY", 60), PCT("HARM", h), PCT("TIMBR", t), PCT("MORPH", m), PCT("AUX", 0), \
-                      PCT("LPGTONE", 64), {"T.SWEEP", HF_INT, -64, 63, 0, 0, 0}}
+                      PCT("LPGTONE", 64), {"T.SWEEP", HF_INT, -64, 63, 0}}
 #define SLF(h, t) {TUNE, PCT("DECAY", 64), PCT("HARM", h), PCT("TIMBR", t), NONE, PCT("AUX", 0), NONE, \
-                   {"T.SWEEP", HF_INT, -64, 63, 0, 0, 0}}
+                   {"T.SWEEP", HF_INT, -64, 63, 0}}
 #define SIX {TUNE, PCT("DECAY", 60), PCT("PATCH", 0), PCT("TIMBR", 64), PCT("MORPH", 64), NONE, NONE, NONE}
 const hort_knob_t KNOB[PLTS_N][HORT_NKNOB] = {
     OSC(20, 64, 64), OSC(50, 64, 64), OSC(30, 50, 64), OSC(50, 60, 64), OSC(40, 64, 40), OSC(30, 40, 40),
@@ -229,7 +229,7 @@ extern "C" {
 
 const char *plts_name(int e) { return DEF[(unsigned)e < PLTS_N ? e : 0].name; }
 int plts_base(int e) { return DEF[(unsigned)e < PLTS_N ? e : 0].base; }
-const hort_knob_t *plts_knob(int e, int i) { return &KNOB[(unsigned)e < PLTS_N ? e : 0][i & (HORT_NKNOB - 1)]; }
+const hort_knob_t *plts_knob(int e, int i) { return &KNOB[(unsigned)e < PLTS_N ? e : 0][(unsigned)i < HORT_NKNOB ? i : 0]; }
 
 void plts_mod(int n, int knob, float add)
 {
@@ -271,7 +271,7 @@ void plts_trigger(int n, int m, const int16_t *k, int nt, int vel)
     c.age = 0;
     c.quiet = 0;
     c.trig = 1;
-    if (!c.active) c.rd = BLK;             /* (sounding: the block in hand plays out, or the wave would skip) */
+    c.rd = BLK;                            /* (the new note from the first sample: pl_engine.c smooths the step) */
     c.active = 1;
     c.decay.Trigger();
     c.lpg.Trigger();

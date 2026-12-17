@@ -7,7 +7,7 @@ clang --target=wasm32-unknown-unknown -x c++ -std=gnu++11 -O2 -ffp-contract=off 
   -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-c++-static-destructors -fvisibility=hidden -w -I../app -I../app/plaits/shim -I../app/plaits \
   -c ../app/pl_plaits.cpp -o pl_plaits.wasm.o
 clang --target=wasm32-unknown-unknown -std=gnu99 -O2 -ffp-contract=off -fno-builtin -nostdlib -ffreestanding \
-  -Wall -Wno-unused-function -I../app -fvisibility=hidden -DLXR_NO_PRIVATE \
+  -Wall -Wno-unused-function -I../app -fvisibility=hidden -DLXR_NO_PRIVATE -DHORT_NO_PRIVATE \
   -Wl,--no-entry -Wl,--export-dynamic -Wl,--strip-all -Wl,-z,stack-size=262144 -Wl,--initial-memory=4194304 \
   -o playloop.wasm.tmp emu.c $SRC pl_plaits.wasm.o
 mv playloop.wasm.tmp playloop.wasm   # (a failed link keeps the old playloop.wasm)

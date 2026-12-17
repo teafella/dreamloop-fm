@@ -5,10 +5,11 @@
 #include "pl_app.h"
 
 /* pages, in the order OCT- / OCT+ walk them */
-enum { PG_STEP, PG_TRACK, PG_FILTER, PG_ADSR, PG_FILTER2, PG_ENV2, PG_SYNTH, PG_RANDOM, PG_FX, PG_DELAY, PG_VERB, PG_COMP, PG_MIX, PG_PATTERN, PG_SONG,
-       PG_LIB, PG_SETUP, PG_LFO, PG_LFO2, PG_SCOPE, PG_GONIO, NPAGES };   /* (PG_TRACK: the TRACKS overview, HOME again from STEP) */
-#define IS_FX_PAGE(p) ((p) >= PG_FX && (p) <= PG_COMP)   /* FX, again: DELAY, REVERB, COMPRESSOR */
-#define IS_MFX(p) ((p) >= PG_DELAY && (p) <= PG_COMP)    /* a master effect's own page: no tracks on it */
+enum { PG_STEP, PG_TRACK, PG_FILTER, PG_ADSR, PG_FILTER2, PG_ENV2, PG_SYNTH, PG_RANDOM, PG_FX, PG_DELAY, PG_VERB, PG_COMP, PG_DIST, PG_CHORUS, PG_PHASER, PG_MIX, PG_PATTERN, PG_SONG,
+       PG_LIB, PG_SETUP, PG_LFO, PG_LFO2, PG_MATRIX, PG_SCOPE, PG_GONIO, NPAGES };   /* (PG_TRACK: the TRACKS overview, HOME again from STEP) */
+#define IS_FX_PAGE(p) ((p) >= PG_FX && (p) <= PG_PHASER && (p) != PG_COMP) /* FX, again: DELAY, REVERB, DIST, CHORUS, PHASER (the compressor is GLO's second page) */
+#define IS_MFX(p) ((p) >= PG_DELAY && (p) <= PG_PHASER)  /* a master effect's own page, the compressor too: no tracks on it */
+#define IS_GFX(p) ((p) >= PG_DIST && (p) <= PG_PHASER)   /* the table-driven ones (S.mfx, pl_mfx.c) */
 #define IS_SEL_PAGE(p) ((p) == PG_MIX || (p) == PG_GONIO)   /* B S M D picks, again: the sum */
 #define IS_ENV_PAGE(p) ((p) >= PG_FILTER && (p) <= PG_ENV2)
 
@@ -21,7 +22,8 @@ int parts_held(void);                    /* a number key held (a part of D), -1 
 extern const char *const NOTE_NAMES[12];
 void ui_step_note(int s, int pit, char *buf, int cap);   /* a step's (s -1: the next note's) pitch as shown */
 void ui_shown_sound(sound_t *v, int *len);   /* FILTER, ADSR: the sound (a held step's locks on it), its length */
-int ui_on_lfo(void);                     /* LFO 1 or 2 */
+int ui_on_lfo(void);                     /* LFO 1, 2 or the matrix (B S M D pick the same way) */
+int ui_mtx_slot(void);                   /* the matrix page: the slot its knobs set, 0..NMTX-1 */
 int ui_lock_slot(int k, char *label, char *value, float *frac, int *bipolar, int *locked);   /* a held step's knob k (0: no such view) */
 enum { SV_SPECTRUM, SV_GONIO, SV_POLAR };   /* the IMAGER page: Lissajous, or Polar Sample (knob 4) */
 #define IS_SCOPE(p) ((p) == PG_SCOPE || (p) == PG_GONIO)   /* GLO's last two pages: the final mix as a spectrum, as an imager */

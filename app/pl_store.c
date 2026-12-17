@@ -161,7 +161,10 @@ static int pattern_used(const pattern_t *p)
  * sound as its number), each distinct kit once (16 sound numbers and 16 shapes), and every pattern names
  * its kit. A pattern saved without one takes the kit in use when it comes up. */
 #define MAXSND 255
-static const sound_t *snd_tab[MAXSND];
+/* The sounds of the kits being saved, each distinct one once, as its place in S.kit (store_song_encode); the
+ * offsets of the saved sounds in the song being loaded (store_song_decode): the two never run together, so one table. */
+static uint16_t snd_tab[MAXSND];
+#define SND(t) (&S.kit[0][0][0] + snd_tab[t])
 static int8_t kit_of[SLOTS];
 
 static int factory_of(const sound_t *v)
@@ -357,20 +360,23 @@ int store_song_encode(uint8_t *buf, int cap)
 {
     wbuf_t w = {buf, 0, cap, 0};
     int i, s, n, k, nk = 0, ns = 0, kits[SLOTS];
-    uint16_t used = 0;
+    uint16_t used = 0, sung = 0;                      /* rows with something in them; rows the song's clips are in */
     w8(&w, 'P'); w8(&w, 'L'); w8(&w, 'S'); w8(&w, '2');
     w8(&w, S.bpm); w8(&w, S.song_on); w8(&w, 0 /* was the song-wide morph */);
     w8(&w, S.mix.vol); w8(&w, S.mix.comp); w8(&w, S.mix.drive); w8(&w, S.mix.verb);
     w8(&w, S.mx[0].swing);
     /* the first 16 rows as older versions hold a song (the whole list: 'R', at the end) */
-    for (n = 0; n < SLOTS; n++) w8(&w, n < S.list.n ? S.list.row[n].pat + 1 : 0);
-    for (n = 0; n < SLOTS; n++) w8(&w, n < S.list.n ? pl_mini(S.list.row[n].rep, 8) : 1);
+    for (n = 0; n < SLOTS; n++) w8(&w, n < S.list.n ? row_clip(song_row(n), 0) + 1 : 0);   /* (the bass's clip) */
+    for (n = 0; n < SLOTS; n++) w8(&w, n < S.list.n ? pl_mini(song_row(n)->rep, 8) : 1);
     for (k = 0; k < NFX; k++) w8(&w, (int)(S.fxamt[k] * 255.0f + 0.5f));
     for (n = 0; n < SLOTS; n++) if (pattern_used(&S.pat[n])) used |= (uint16_t)(1u << n);
+    for (n = 0; n < S.list.n; n++)
+        for (i = 0; i < NLANE; i++) if (row_clip(song_row(n), i) != row_clip(song_row(n), 0)) sung |= (uint16_t)(1u << row_clip(song_row(n), i));
     /* the kits worth keeping: of the patterns in use and the one on screen, each distinct one once */
     for (n = 0; n < SLOTS; n++) {
         kit_of[n] = -1;
-        if (!S.kown[n] || !(((used >> n) & 1u) || n == Q.cur_slot || pl_memcmp(&S.mx[n], &S.mx[0], sizeof S.mx[0]) ||
+        for (i = 0; i < NLANE && CL.row[i] != n; i++) {}
+        if (!S.kown[n] || !((((unsigned)used | sung) >> n & 1u) || i < NLANE || n == Q.cur_slot || pl_memcmp(&S.mx[n], &S.mx[0], sizeof S.mx[0]) ||
                               !lfo_used_same(n, 0)))
             continue;                              /* (an empty pattern with a mix of its own keeps its kit too) */
         for (k = 0; k < nk; k++) if (same_kit(kits[k], n)) break;
@@ -383,16 +389,16 @@ int store_song_encode(uint8_t *buf, int cap)
             for (s = 0; s < 4; s++) {
                 const sound_t *v = &S.kit[kits[k]][i][s];
                 int t;
-                for (t = 0; t < ns; t++) if (!pl_memcmp(snd_tab[t], v, sizeof *v)) break;
-                if (t == ns) { if (ns == MAXSND) return -1; snd_tab[ns++] = v; }
+                for (t = 0; t < ns; t++) if (!pl_memcmp(SND(t), v, sizeof *v)) break;
+                if (t == ns) { if (ns == MAXSND) return -1; snd_tab[ns++] = (uint16_t)(v - &S.kit[0][0][0]); }
             }
     w8(&w, ns);
     for (k = 0; k < ns; k++) {
-        int f = factory_of(snd_tab[k]);
+        int f = factory_of(SND(k));
         if (f >= 0) { w8(&w, 1); w8(&w, f); continue; }
         w8(&w, 0);
-        wname(&w, snd_tab[k]->name);
-        for (i = 0; i < ENG_NPARAM; i++) wf(&w, snd_tab[k]->p[i]);
+        wname(&w, SND(k)->name);
+        for (i = 0; i < ENG_NPARAM; i++) wf(&w, SND(k)->p[i]);
     }
     w8(&w, nk);
     for (k = 0; k < nk; k++)
@@ -401,7 +407,7 @@ int store_song_encode(uint8_t *buf, int cap)
                 const sound_t *v = &S.kit[kits[k]][i][s];
                 const shape_t *sh = &S.shape[kits[k]][i][s];
                 int t;
-                for (t = 0; t < ns; t++) if (!pl_memcmp(snd_tab[t], v, sizeof *v)) break;
+                for (t = 0; t < ns; t++) if (!pl_memcmp(SND(t), v, sizeof *v)) break;
                 w8(&w, t);
                 w8(&w, (uint8_t)sh->tune); w8(&w, (uint8_t)sh->dec); w8(&w, (uint8_t)sh->tone); w8(&w, sh->to);
             }
@@ -467,14 +473,14 @@ int store_song_encode(uint8_t *buf, int cap)
     }
     for (n = 0; n < 3; n++) {                      /* the filter and envelope bytes 'X', filter 2's 'Y', envelope 2's 'W': */
         const int from = X_FROM[n], to = X_FROM[n + 1];                              /* a count, then (sound, bytes) */
-        for (k = 0, i = 0; k < ns; k++) i += factory_of(snd_tab[k]) < 0 && has_x(snd_tab[k], from, to);
+        for (k = 0, i = 0; k < ns; k++) i += factory_of(SND(k)) < 0 && has_x(SND(k), from, to);
         if (!i) continue;
         w8(&w, X_TAG[n]);
         w8(&w, i);
         for (k = 0; k < ns; k++) {
-            if (factory_of(snd_tab[k]) >= 0 || !has_x(snd_tab[k], from, to)) continue;
+            if (factory_of(SND(k)) >= 0 || !has_x(SND(k), from, to)) continue;
             w8(&w, k);
-            for (s = from; s < to; s++) w8(&w, snd_tab[k]->x[s]);
+            for (s = from; s < to; s++) w8(&w, SND(k)->x[s]);
         }
     }
     {   /* the patterns' own mixes: for each the first pattern with the same one, the mix itself after that
@@ -498,7 +504,7 @@ int store_song_encode(uint8_t *buf, int cap)
     }
     w8(&w, 'R');                                   /* the song's rows */
     w8(&w, S.list.n);
-    for (n = 0; n < S.list.n; n++) { w8(&w, S.list.row[n].pat); w8(&w, S.list.row[n].rep); w8(&w, S.list.row[n].mute); }
+    for (n = 0; n < S.list.n; n++) { w8(&w, row_clip(song_row(n), 0)); w8(&w, song_row(n)->rep); w8(&w, song_row(n)->mute); }
     if (pl_memcmp(&S.space, &SPACE_DEF, sizeof S.space)) {   /* the DELAY and REVERB pages, if touched */
         w8(&w, 'T');
         w8(&w, S.space.dfb); w8(&w, S.space.dtone); w8(&w, S.space.vdec); w8(&w, S.space.vtone);
@@ -547,6 +553,36 @@ int store_song_encode(uint8_t *buf, int cap)
     }
     if (S.mix.scale) { w8(&w, 'K'); w8(&w, S.mix.scale); }      /* 'K': a chosen scale (auto: nothing) */
     if (S.mix.bmono) { w8(&w, 'B'); w8(&w, S.mix.bmono); }      /* 'B': the bass mono crossover (off: nothing) */
+    for (n = 0, i = 0; n < S.list.n; n++)
+        for (k = 1; k < NLANE; k++) i |= row_clip(song_row(n), k) != row_clip(song_row(n), 0);
+    if (i) {                               /* 'I': each row's seven clips (without it: all parts the bass's, as older versions play) */
+        w8(&w, 'I');
+        for (n = 0; n < S.list.n; n++) for (k = 0; k < (int)sizeof song_row(0)->v; k++) w8(&w, song_row(n)->v[k]);
+    }
+    {
+        static const uint8_t def[3][4] = MFX_DEF;
+        if (pl_memcmp(S.mfx, def, sizeof def)) {   /* 'F': DIST, CHORUS, PHASER (all as they come: nothing) */
+            w8(&w, 'F');
+            for (n = 0; n < 3; n++) for (k = 0; k < 4; k++) w8(&w, S.mfx[n][k]);
+        }
+    }
+    for (n = 0, i = 0; n < SLOTS && !i; n++)
+        for (k = 0; k < NLANE; k++) for (s = 0; s < NMTX; s++) i |= S.mtx[n][k][s].tgt != LT_OFF;
+    if (i) {                                       /* 'J': the matrices: each clip's lane with a slot set, 0 ends */
+        w8(&w, 'J');
+        for (n = 0; n < SLOTS; n++)
+            for (k = 0; k < NLANE; k++) {
+                int cnt = 0;
+                for (s = 0; s < NMTX; s++) cnt += S.mtx[n][k][s].tgt != LT_OFF;
+                if (!cnt) continue;
+                w8(&w, (uint8_t)(n + 1)); w8(&w, (uint8_t)k); w8(&w, (uint8_t)cnt);
+                for (s = 0; s < NMTX; s++) {
+                    const mtx_t *x = &S.mtx[n][k][s];
+                    if (x->tgt != LT_OFF) { w8(&w, (uint8_t)s); w8(&w, (uint8_t)x->src); w8(&w, (uint8_t)x->tgt); w8(&w, (uint8_t)mtx_raw(x)); }
+                }
+            }
+        w8(&w, 0);
+    }
     return w.bad ? -1 : w.n;
 }
 
@@ -725,7 +761,7 @@ int store_song_decode(const uint8_t *buf, int len)
         for (n = 0; n < SLOTS; n++) {
             const int rep = v2 ? pl_clampi(r8(&r), 1, 8) : 1;
             if (!pos[n]) continue;
-            S.list.row[m].pat = (uint8_t)(pos[n] - 1); S.list.row[m].rep = (uint8_t)rep; S.list.row[m].mute = 0;
+            row_set_all(song_row(m), pos[n] - 1); song_row(m)->rep = (uint8_t)rep; song_row(m)->mute = 0;
             m++;
         }
         if (m) S.list.n = (uint8_t)m;
@@ -741,7 +777,7 @@ int store_song_decode(const uint8_t *buf, int len)
             pl_memcpy(S.shape[n], S.shape[0], sizeof S.shape[n]);
         }
     } else {
-        static uint16_t snd_at[MAXSND];
+        uint16_t *const snd_at = snd_tab;
         int ns = r8(&r);
         for (k = 0; k < ns && !r.bad; k++) {       /* the sound table: where each one starts */
             snd_at[k] = (uint16_t)r.at;
@@ -874,11 +910,11 @@ int store_song_decode(const uint8_t *buf, int len)
         m = pl_clampi(r8(&r), 1, SONG_MAX);
         pl_memset(&S.list, 0, sizeof S.list);
         for (n = 0; n < m; n++) {
-            S.list.row[n].pat = (uint8_t)pl_clampi(r8(&r), 0, SLOTS - 1);
-            S.list.row[n].rep = (uint8_t)pl_clampi(r8(&r), 1, SONG_REP_MAX);
-            S.list.row[n].mute = (uint8_t)r8(&r);
-            if (S.list.row[n].mute & (1 << TRK_PERC))   /* (D muted in an older song: its four drums) */
-                S.list.row[n].mute = (uint8_t)((S.list.row[n].mute & ~(1 << TRK_PERC)) | 0xF0);
+            row_set_all(song_row(n), pl_clampi(r8(&r), 0, SLOTS - 1));
+            song_row(n)->rep = (uint8_t)pl_clampi(r8(&r), 1, SONG_REP_MAX);
+            song_row(n)->mute = (uint8_t)r8(&r);
+            if (song_row(n)->mute & (1 << TRK_PERC))   /* (D muted in an older song: its four drums) */
+                song_row(n)->mute = (uint8_t)((song_row(n)->mute & ~(1 << TRK_PERC)) | 0xF0);
         }
         S.list.n = (uint8_t)m;
     }
@@ -928,6 +964,28 @@ int store_song_decode(const uint8_t *buf, int len)
         }
         if (!r.bad && r.at + 2 <= len && buf[r.at] == 'K') { S.mix.scale = (uint8_t)pl_clampi(buf[r.at + 1], 0, NSCALES * 12); r.at += 2; }
         if (!r.bad && r.at + 2 <= len && buf[r.at] == 'B') { S.mix.bmono = (uint8_t)pl_clampi(buf[r.at + 1], 0, BM_N - 1); r.at += 2; }
+        if (!r.bad && r.at + 1 + S.list.n * (int)sizeof song_row(0)->v <= len && buf[r.at] == 'I') {
+            r.at++;
+            for (n = 0; n < S.list.n; n++) for (k = 0; k < (int)sizeof song_row(0)->v; k++) song_row(n)->v[k] = (uint8_t)r8(&r);
+        }
+        if (!r.bad && r.at + 13 <= len && buf[r.at] == 'F') {
+            r.at++;
+            for (n = 0; n < 3; n++) for (k = 0; k < 4; k++) S.mfx[n][k] = (uint8_t)pl_clampi(r8(&r), 0, n == 0 && k == 0 ? 11 : 127);
+        }
+        if (!r.bad && r.at + 2 <= len && buf[r.at] == 'J') {
+            r.at++;
+            while (!r.bad && (n = r8(&r)) > 0 && n <= SLOTS) {
+                const int lane = r8(&r);
+                int cnt = r8(&r);
+                while (cnt-- > 0 && !r.bad) {
+                    const int u = r8(&r), src = r8(&r), tgt = r8(&r), amt = (int8_t)r8(&r);
+                    if (lane >= NLANE || u >= NMTX) { r.bad = 1; break; }
+                    S.mtx[n - 1][lane][u].src = (unsigned)(src < NMS ? src : 0);
+                    S.mtx[n - 1][lane][u].tgt = (unsigned)(tgt < NLTGT && !(tgt >= LT_FX && tgt < LT_SYN) ? tgt : LT_OFF);
+                    mtx_set_raw(&S.mtx[n - 1][lane][u], amt);
+                }
+            }
+        }
     }
     return r.bad ? -1 : 0;
 }

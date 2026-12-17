@@ -167,6 +167,12 @@ typedef struct {
     uint8_t wave, tab, coarse, fine;
 } osc_t;
 
+/* a click is read forward as it plays, from the codes tools/gen_lxr.py pack_clicks makes: this much of it is decoded */
+typedef struct {
+    uint16_t nib, pos, run;              /* the next code (in nibbles), samples decoded, zero changes still to come */
+    int8_t val, w;                       /* the last sample, the click it is of (-1: none yet) */
+} ck_t;
+
 typedef struct {
     uint8_t v[LXR_NPARAM];               /* the sound's settings: what a modulation starts from */
     uint8_t type, active, left;          /* left: samples of the control block to render */
@@ -175,6 +181,7 @@ typedef struct {
     osc_t osc, mod, mod2;
     uint32_t rng;
     uint32_t tr_ph, tr_inc;              /* the transient, 2^20 a sample of it */
+    ck_t ck;                             /* where the click's codes have been read to */
     float tr_vol, snap;
     float peg, peg_dec, peg_k;
     float eg, atk, dec, dec_closed, dec_open, eg_k, eg_ik, idm;   /* idm: 1 / decay_mul */
@@ -516,20 +523,50 @@ static void osc_block(voice_t *s, osc_t *o, float *buf, int n, float gain, const
     o->phase = ph;
 }
 
+#ifdef LXR_HAS_CLICKS
+static inline unsigned ck_nib(uint16_t i) { return (LXRC_S[i >> 1] >> (i & 1u ? 0 : 4)) & 15u; }
+/* one more sample of the click: each code is the change from the one before */
+static void ck_adv(ck_t *c)
+{
+    int d = 0;
+    if (c->run) {
+        c->run--;
+    } else {
+        const unsigned n = ck_nib(c->nib++);
+        if (n < 13) {
+            d = (int)n - 6;
+        } else if (n == 13) {
+            c->run = (uint16_t)(ck_nib(c->nib++) + 1);
+        } else {
+            unsigned b = ck_nib(c->nib++) << 4;
+            b |= ck_nib(c->nib++);
+            if (n == 14) c->run = (uint16_t)(b + 17);
+            else d = (int8_t)b;
+        }
+    }
+    c->val = (int8_t)(c->val + d);
+    c->pos++;
+}
+#endif
 /* transient_calcBlock: add the sampled click to buf */
 static void click_add(voice_t *s, float *buf, int n)
 {
 #ifdef LXR_HAS_CLICKS
     int w = s->trw - 2, i, end;
-    const int8_t *d;
     float g = s->tr_vol * (1.0f / 128.0f);
     if (s->trw <= TR_OFFSET || w >= 12) return;
-    d = LXRC_D + LXRC_OFS[w];
     end = LXRC_OFS[w + 1] - LXRC_OFS[w];
+    if (s->ck.w != w) {                  /* (a click's start, or its wave changed: read from its beginning) */
+        s->ck.w = (int8_t)w;
+        s->ck.nib = LXRC_NIB[w];
+        s->ck.pos = s->ck.run = 0;
+        s->ck.val = 0;
+    }
     for (i = 0; i < n; i++) {
         int k = (int)(s->tr_ph >> 20);
         if (k >= end) break;             /* (the LXR's tail past it is silence) */
-        buf[i] = sat1(buf[i] + (float)d[k] * g);
+        while (s->ck.pos <= k) ck_adv(&s->ck);
+        buf[i] = sat1(buf[i] + (float)s->ck.val * g);
         s->tr_ph += s->tr_inc;
     }
 #else
@@ -794,6 +831,7 @@ void lxr_trigger(int slot, int type, const uint8_t *v, int semitones, int vel, f
     }
     s->rcnt = s->repeat;
     s->tr_ph = 0;
+    s->ck.w = -1;
     s->snap = 1.0f;
     if (!was) {                          /* the smoothers start where they are headed */
         s->dks = s->dk;

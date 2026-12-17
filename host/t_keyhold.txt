@@ -1,0 +1,20 @@
+# REC + PLAY on the keyboard: the length of the recorded step is how long the key was held (a quick tap: short; a long hold: long)
+wait 4600
+tap HOME
+wait 100
+tap SCL
+wait 100
+tap REC
+tap PLAY
+wait 300
+tap w8
+wait 600
+down w8
+wait 1500
+up w8
+wait 1200
+tap PLAY
+tap REC
+echo == recorded notes, with their lengths
+stepv
+steplen

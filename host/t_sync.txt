@@ -6,6 +6,9 @@ midiclk
 echo --- SETUP (GLO twice), Sync to MIDI IN: K4 +1
 tap GLO
 tap GLO
+tap GLO
+tap GLO
+tap GLO
 turn K4 1
 shot sync_follow_wait
 midiclk

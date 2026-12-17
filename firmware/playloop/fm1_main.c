@@ -516,8 +516,9 @@ static void mir_rx(uint32_t m)               /* a viewer's request (else the fra
         uint32_t jobs;
         int two = eng_core2(&jobs);
         eng_meter(&em);
-        g_fmt(info, sizeof info, "%s | DSP %d MAX %d | CORE2 %d JOBS %d", plat_version(),
-              (int)(em.load_avg * 100.0f + 0.5f), (int)(em.load_peak * 100.0f + 0.5f), two, (int)(jobs & 0x7FFFFFFF));
+        g_fmt(info, sizeof info, "%s | DSP %d MAX %d | CORE2 %d JOBS %d | STK %d", plat_version(),
+              (int)(em.load_avg * 100.0f + 0.5f), (int)(em.load_peak * 100.0f + 0.5f), two, (int)(jobs & 0x7FFFFFFF),
+              (int)fm1_cpu1_stack_used());      /* (TEMPORARY: the core-1 stack's deepest use, bytes) */
         (void)mir_put(mir_msg, mir_encode_info(mir_msg, info, sizeof mir_msg));
     }
 }

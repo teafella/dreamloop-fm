@@ -4,6 +4,13 @@
 #define PL_PORT_H
 #include <stdint.h>
 #include <stddef.h>
+#ifndef PL_FN
+#ifdef PL_SHARE
+#define PL_FN __attribute__((weak, noinline))
+#else
+#define PL_FN static inline
+#endif
+#endif
 
 /* large zero-initialised buffers: the FM-1 links them into its POOL region (firmware/app.ld) */
 #ifdef PL_FM1
@@ -15,18 +22,18 @@
 #endif
 
 /* no C library on the device: the few routines the app needs */
-static inline void pl_memset(void *d, int v, size_t n)
+PL_FN void pl_memset(void *d, int v, size_t n)
 {
     uint8_t *p = (uint8_t *)d;
     while (n--) *p++ = (uint8_t)v;
 }
-static inline void pl_memcpy(void *d, const void *s, size_t n)
+PL_FN void pl_memcpy(void *d, const void *s, size_t n)
 {
     uint8_t *p = (uint8_t *)d;
     const uint8_t *q = (const uint8_t *)s;
     while (n--) *p++ = *q++;
 }
-static inline int pl_memcmp(const void *a, const void *b, size_t n)
+PL_FN int pl_memcmp(const void *a, const void *b, size_t n)
 {
     const uint8_t *p = (const uint8_t *)a, *q = (const uint8_t *)b;
     while (n--) {
@@ -41,14 +48,14 @@ static inline size_t pl_strlen(const char *s)
     while (s[n]) n++;
     return n;
 }
-static inline void pl_strncpy(char *d, const char *s, size_t cap)   /* always terminated */
+PL_FN void pl_strncpy(char *d, const char *s, size_t cap)   /* always terminated */
 {
     size_t i = 0;
     if (!cap) return;
     while (i + 1 < cap && s[i]) { d[i] = s[i]; i++; }
     d[i] = 0;
 }
-static inline int pl_streq(const char *a, const char *b)
+PL_FN int pl_streq(const char *a, const char *b)
 {
     while (*a && *a == *b) { a++; b++; }
     return *a == *b;

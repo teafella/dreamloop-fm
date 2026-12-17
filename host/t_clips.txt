@@ -1,0 +1,299 @@
+# Clips: each part launches its own row's clip; a row key launches all seven; the song sets a clip per part
+wait 4600
+tap SEQ
+wait 400
+shot clips
+echo == copy row 1 to row 2 (hold 1, tap 2); row 2's bass made 4 bars long
+down w1
+wait 100
+tap w2
+wait 100
+up w1
+tap w2
+wait 200
+tracklen 0 64
+tap w1
+wait 200
+clips
+echo == stopped: one part launched is in at once (row 2, the bass)
+turn K4 1
+wait 100
+tap K
+wait 200
+clips
+echo == playing: row 1 again; the 4-bar bass plays out first, the others are there
+tap PLAY
+wait 500
+tap S1
+wait 100
+tap w1
+wait 300
+shot queued
+clips
+wait 2200
+clips
+wait 6000
+clips
+echo == a whole row waits for the longest clip playing: nothing changes until the 4-bar bass is through
+turn K4 1
+wait 100
+tap K
+wait 4000
+clips
+tap w3
+wait 2500
+echo == 4 bars not over: every part waits, those of 1 bar too
+clips
+wait 4500
+echo == over: all seven on row 3 together
+clips
+echo == an empty row: the parts stop
+tap w16
+wait 2500
+clips
+shot empty
+tap w1
+wait 2500
+clips
+tap PLAY
+wait 500
+echo == D: the four drums of the cursor row (2)
+turn K4 1
+wait 100
+clips
+tap P
+wait 200
+clips
+echo == one clip copied: hold the bass key, tap row 3
+down K
+wait 100
+tap w3
+wait 100
+up K
+wait 100
+shot copied
+echo == CLEAR with the bass key held: that clip only
+down K
+down CLEAR
+wait 2000
+up CLEAR
+up K
+wait 300
+shot cleared
+tap UNDO
+wait 500
+clips
+shot unclear
+echo == an edit of all four drums with the clips in two rows, undone
+turn K4 -15
+wait 100
+tap S1
+wait 200
+clips
+tap HOME
+wait 1200
+tap HOME
+wait 600
+tap P
+wait 200
+clips
+long
+keep 0
+shot len0
+stat
+turn K1 4
+wait 500
+shot len1
+stat
+long
+tap UNDO
+wait 600
+stat
+same 0
+echo == a roll of all four, undone
+tap ARP
+wait 800
+tap ARP
+wait 800
+same 0
+tap UNDO
+wait 600
+same 0
+echo == a part's key on the row it plays stops it at the clip's end (muted), again launches it back; D too
+tap HOME
+wait 600
+tap SEQ
+wait 300
+turn K4 -15
+wait 100
+tap w1
+wait 200
+tap PLAY
+wait 500
+tap K
+wait 100
+clips
+stat
+shot stopping
+wait 2500
+clips
+shot stopped
+tap K
+wait 2500
+clips
+shot back
+tap P
+wait 2500
+shot dstopped
+tap P
+wait 2500
+shot dback
+tap S
+wait 100
+shot colS
+tap S3
+wait 100
+shot colH
+tap PLAY
+wait 300
+echo == SELECT picks the column (the track)
+tap HOME
+wait 600
+tap SEQ
+wait 300
+turn SELECT 1
+wait 100
+stat
+shot selknob
+echo == MUTE held clears the picked clip (tap: still a mute); CLEAR names the row
+tap HOME
+wait 600
+tap SEQ
+wait 300
+turn K4 -15
+wait 100
+tap S
+wait 200
+down MUTE
+wait 400
+shot wipebar
+wait 500
+up MUTE
+wait 200
+shot wiped
+tap UNDO
+wait 400
+shot unwiped
+down CLEAR
+wait 200
+shot clearrow
+up CLEAR
+wait 300
+echo == KNOB 3 picks the column on CLIPS and SONG; SELECT is the tempo; KNOB 2 twice duplicates the clip
+tap HOME
+wait 600
+tap SEQ
+wait 400
+tap SEQ
+wait 400
+turn K4 -15
+wait 100
+turn K3 -7
+wait 100
+turn K3 1
+wait 100
+stat
+turn SELECT 2
+wait 100
+stat
+shot k3col
+tap S
+wait 200
+turn K2 1
+wait 300
+shot c2ask
+turn K2 1
+wait 300
+clips
+shot c2dup
+echo == MUTE on CLIPS: stops at once; again: back from step 1 at the next bar
+tap MUTE
+wait 200
+clips
+tap PLAY
+wait 1300
+tap MUTE
+wait 100
+clips
+tap MUTE
+wait 100
+clips
+wait 2500
+clips
+tap PLAY
+wait 300
+echo == unmute comes back by the next bar
+tap PLAY
+wait 300
+tap MUTE
+wait 2500
+clips
+tap PLAY
+wait 300
+echo == a part key held only picks; a short tap launches or stops
+down K
+wait 800
+up K
+wait 100
+clips
+stat
+tap K
+wait 100
+clips
+echo == D is never the pick on CLIPS: from TRACKS with all drums, and its own key
+tap HOME
+wait 600
+tap P
+wait 100
+tap SEQ
+wait 300
+shot nod1
+tap P
+wait 200
+shot nod2
+echo == the song: fill, KNOB 3 the part, KNOB 2 its clip
+tap HOME
+wait 600
+tap SEQ
+wait 300
+down SEQ
+wait 1500
+up SEQ
+wait 300
+clips
+tap SEQ
+wait 300
+shot song0
+turn K3 1
+wait 100
+turn K2 1
+wait 200
+turn K3 3
+wait 100
+turn K2 12
+wait 200
+clips
+shot song
+echo == saved and read back
+trip
+clips
+echo == a start in the middle against playing there
+seqcmp 700
+echo == playing the song
+tap PLAY
+wait 1500
+shot songplay
+clips
+wait 8500
+clips
+tap PLAY

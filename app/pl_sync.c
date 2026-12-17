@@ -31,12 +31,12 @@ static uint32_t lcm_u(uint32_t a, uint32_t b) { return a / gcd_u(a, b) * b; }
 
 /* every track back on its step 1 (its sub-sequences too), the LFOs with a shape that repeats back at their start,
  * whole bars; at most 32 bars */
-uint32_t sync_loop_ticks(int slot)
+uint32_t sync_loop_ticks(void)
 {
-    const pattern_t *pat = &S.pat[slot];
+
     uint32_t L = 32u, T = 32u, i, s;     /* (in half 16ths) */
     for (i = 0; i < NLANE; i++) {
-        const track_t *tr = &pat->t[i];
+        const track_t *tr = &TRK(i);
         uint32_t len = tr->len ? tr->len : STEPS, met = 1u, per;
         for (s = 0; s < len; s++) if (trk_step(tr, (int)s)->on && trk_step(tr, (int)s)->met > 1) met = lcm_u(met, (uint32_t)trk_step(tr, (int)s)->met);
         per = len * (uint32_t)trk_div(tr) * 2u / (uint32_t)trk_mul(tr) * met;
@@ -44,11 +44,11 @@ uint32_t sync_loop_ticks(int slot)
     }
     L = T;
     for (i = 0; i < NLFO; i++) {
-        const lfo_t *l = &S.lfo[slot][i];
+        const lfo_t *l = lfo_cur((int)i);
         if (l->tgt == LT_OFF || !l->dep || l->shape == LS_SH || l->shape == LS_DRIFT || l->shape >= LS_HIT) continue;
         L = lcm_u(L, (uint32_t)LFO_RATE[l->rate % NLRATE] * 2u);
     }
-    if (L > 32u * 32u) L = T > 32u * 32u ? 32u * (uint32_t)pl_maxi(4, pattern_bars(pat)) : T;   /* (too long with the LFOs: the tracks' loop) */
+    if (L > 32u * 32u) L = T > 32u * 32u ? 32u * (uint32_t)pl_maxi(4, clips_bars()) : T;   /* (too long with the LFOs: the tracks' loop) */
     return L / 2u;
 }
 
@@ -61,8 +61,8 @@ static void render_start(void)
     if (!rendering) was_sync = SET.sync;
     SET.sync = 0;                        /* (its own tempo, whatever it follows) */
     sync_apply();
-    if (S.song_on) for (i = 0; i < S.list.n; i++) ticks += (uint32_t)S.list.row[i].rep * STEPS * (uint32_t)pattern_bars(&S.pat[S.list.row[i].pat]);
-    else ticks = sync_loop_ticks(Q.cur_slot);
+    if (S.song_on) for (i = 0; i < S.list.n; i++) ticks += (uint32_t)song_row(i)->rep * STEPS * (uint32_t)row_bars(song_row(i));
+    else ticks = sync_loop_ticks();
     seq_stop_at = ticks;
     Q.queued = -1;
     Q.run_from = 0;

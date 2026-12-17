@@ -1,0 +1,26 @@
+# step mode: a step held and an empty one tapped copies it there (locks too); a set one tapped is selected with it
+wait 4600
+tap w1
+tap w5
+wait 100
+steps
+echo == w1 and w5 set
+stepv
+echo == hold w1, tap empty w3 and w4: copies
+down w1
+wait 200
+tap w3
+tap w4
+up w1
+wait 100
+stepv
+steps
+echo == hold w1, tap set w9: not a copy (both selected, nothing added)
+down w1
+wait 200
+down w9
+wait 600
+up w9
+up w1
+wait 100
+steps
