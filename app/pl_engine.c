@@ -2434,7 +2434,8 @@ static void render_block(float *outl, float *outr, int n)
             float g = (float)tk_gain[c] * (1.0f / 255.0f), pn = (float)tk_pan[c] * (1.0f / 127.0f), dv01 = (float)tk_drv[c] * (1.0f / 255.0f);
             float snd = (float)send_byte(tk_send[c], tk_vofs[c]) * (1.0f / 255.0f) * (c == 0 ? 1.0f : duck), gl, gr, pk = tk_pk[c];
             const float dsnd = (float)send_byte(tk_dly[c], tk_dofs[c]) * (1.0f / 255.0f) * (c == 0 ? 1.0f : duck);
-            const float csnd = voices[c].active ? voices[c].chs : tails[c].chs, psnd = voices[c].active ? voices[c].phs : tails[c].phs;
+            const float csnd = !mfx_v[1][0] ? 0.0f : voices[c].active ? voices[c].chs : tails[c].chs,   /* (an effect that is off gets nothing) */
+                        psnd = !mfx_v[2][0] ? 0.0f : voices[c].active ? voices[c].phs : tails[c].phs;
             int m = next - pos, j, stem = stems_on && stem_off + n <= STEM_N;
             float *sm = stem ? &stem_m[eng_trk(c)][stem_off + pos] : 0;
             gl = g * (pn > 0.0f ? 1.0f - pn : 1.0f);
@@ -2478,8 +2479,8 @@ static void render_block(float *outl, float *outr, int n)
                 dr[pos + j] += r;
                 dv[pos + j] += (l + r) * snd;
                 dk_bus[pos + j] += (l + r) * dsnd;
-                ch_bus[pos + j] += (l + r) * csnd;
-                ph_bus[pos + j] += (l + r) * psnd;
+                if (csnd > 0.0f) ch_bus[pos + j] += (l + r) * csnd;
+                if (psnd > 0.0f) ph_bus[pos + j] += (l + r) * psnd;
                 if (a > pk) pk = a;
                 if (stem) {                       /* (P's voices add up: the first sets, the others add) */
                     const float x = (st_l[j] + st_r[j]) * 0.5f * g;
