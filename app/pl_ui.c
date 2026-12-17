@@ -28,6 +28,7 @@ static void kit_ask_all(int src);
 static void keys_octave(int d);
 static void length_double(int up);
 static int8_t keys_on PL_POOL, keys_oct PL_POOL, keys_last PL_POOL;   /* the keyboard (see keys_toggle_to) */
+static int8_t pad_held_ch PL_POOL, pad_held_snd PL_POOL;               /* 1 + the track whose black key holds its preview, 0 none */
 static int8_t keys_held_ch PL_POOL, keys_held_snd PL_POOL;            /* 1 + the track of the last key's held note, 0 none */
 static int white_of[NKEYS], black_of[NKEYS];     /* note key -> white index / black index, -1 */
 static uint32_t both_at;                         /* OCT- and OCT+ both down since */
@@ -1603,7 +1604,11 @@ static void track_pad(int ch, int keys)        /* keys: the FM-1's own black key
         if (seq_live_pad(ch)) ui_mark_dirty();
         return;
     }
-    if (!keys || !Q.playing) seq_audition(ch, CH[ch].last.snd & 3);   /* (a pad controller: always, it drums) */
+    if (!keys || !Q.playing) {                      /* (a pad controller: always, it drums) */
+        if (keys) seq_hit_hold(1);                  /* the black key: the preview lasts as long as it is down */
+        seq_audition(ch, CH[ch].last.snd & 3);
+        if (keys) { seq_hit_hold(0); pad_held_ch = (int8_t)(ch + 1); pad_held_snd = (int8_t)(CH[ch].last.snd & 3); }
+    }
 }
 
 void ui_grid_pad(int ch, int vel)
@@ -2086,19 +2091,19 @@ static int copy_need(const track_t *src, const track_t *dst, int from, int to)
     return need;
 }
 
-static void track_copy(int from, int to)
+static void track_copy_rows(int srow, int from, int drow, int to)   /* the clip of lane `from` in row srow, as lane `to`'s in row drow */
 {
-    const track_t *src = &TRK(from);
-    track_t *dst = &TRK(to);
+    const track_t *src = &S.pat[srow].t[from];
+    track_t *dst = &S.pat[drow].t[to];
     step_t buf[STEPS];
     int k;
     undo_break();                            /* an undo step of its own */
-    undo_touch(U_TRACK, CL.row[to], to);
+    undo_touch(U_TRACK, drow, to);
     if (!pages_room(copy_need(src, dst, from, to)) && !pages_room(copy_need(src, dst, from, to))) {   /* (again: the first */
         toast("no room for more steps");                                     /* look may have freed hidden pages) */
         return;
     }
-    lk_clear_lane(CL.row[to], to);
+    lk_clear_lane(drow, to);
     trk_wipe(dst);
     for (k = 0; k < trk_npages(src); k++) {
         copy_page(buf, src, k, from, to);
@@ -2110,6 +2115,7 @@ static void track_copy(int from, int to)
     toastf("%s copied to %s", lane_name(from), lane_name(to));
     ui_mark_dirty();
 }
+static void track_copy(int from, int to) { track_copy_rows(CL.row[from], from, CL.row[to], to); }
 
 static void copy_from_held(int b)
 {
@@ -2129,6 +2135,19 @@ static void black_down(int b, int key)
 {
     U.bk_last = b;
     if (U.page == PG_PATTERN && b <= BK_S4) {          /* CLIPS: picked now, launched on release (held: copy, clear) */
+        const int to = key_lane(b);
+        int o, copied = 0;
+        lane_down_t[b] = now_ms;
+        for (o = 0; o <= BK_S4 && to >= 0 && !copied; o++) {      /* another track's key held: its clip of the cursor row, copied to this track's */
+            const int from = key_lane(o);
+            if (o == b || from < 0 || from == to || !((prev.keys >> BLACK_KEY[o]) & 1u) || now_ms - lane_down_t[o] < COPY_HOLD_MS) continue;
+            if (prev.keys & (1u << BLACK_KEY[BK_MUTE])) break;
+            track_copy_rows(CL.cursor, from, CL.cursor, to);
+            key_used[BLACK_KEY[o]] = 1;
+            key_used[key] = 1;
+            copied = 1;
+        }
+        if (copied) return;
         if (prev.keys & (1u << BLACK_KEY[BK_MUTE])) key_used[key] = 1;     /* (a mute: nothing to launch) */
         else {
             if (b != BK_P) pick_focus(b <= BK_P ? b + 1 : LFO_DRUM + b - BK_S1);   /* (D has no clip: not picked) */
@@ -2200,6 +2219,7 @@ static void clips_key_tap(int b)
 }
 static void black_up(int b, int key, uint32_t held)
 {
+    if (b <= BK_P && pad_held_ch == b + 1) { seq_release(b, pad_held_snd); pad_held_ch = 0; }   /* the previewed note lets go */
     if (U.page == PG_PATTERN && b <= BK_S4) {
         if (!key_used[key] && b != BK_P && held < TAP_MS) clips_key_tap(b);   /* (held: only picked. D has no clip) */
         return;
@@ -2979,7 +2999,18 @@ void ui_frame(const pl_input_t *real)
         ui_mark_dirty();
     }
     for (i = 0; i < 4; i++)
-        if (in->enc[E_K1 + i]) { knob(i, in->enc[E_K1 + i]); U.kb_focus_t = now_ms; U.kb_last = i; }
+        if (in->enc[E_K1 + i]) {
+            if (i >= 2 && U.overlay == OV_PRESET && now_ms < U.overlay_until) {   /* the presets popup: KNOB 3 jumps to the next role, KNOB 4 to the next source */
+                int n = in->enc[E_K1 + i];
+                const int d = n > 0 ? 1 : -1;
+                undo_touch(U_SOUND, Q.cur, snd_cur());
+                for (n = n > 0 ? n : -n; n--; ) lab_jump(Q.cur, snd_cur(), i - 2, d);
+                U.overlay_until = now_ms + 1600u;
+                ui_mark_dirty();
+                continue;
+            }
+            knob(i, in->enc[E_K1 + i]); U.kb_focus_t = now_ms; U.kb_last = i;
+        }
     {   /* a black key that needs a word in the band: a sound (its name), clear and undo (they want a hold).
          * Tracks show on the rail, mute on its light: they leave the band alone */
         uint32_t bk = 0;

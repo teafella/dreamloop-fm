@@ -523,6 +523,7 @@ const char *lab_role_name(int role);
 void lab_source(const sound_t *v, char *buf, int cap);   /* where it comes from: CLASSIC, ANALOG K808, LXR KIT ... */
 void lab_revert(int ch, int snd);
 int lab_store_user(int ch, int snd, int slot);  /* -1: no free slot */
+int lab_jump(int ch, int snd, int kind, int dir);   /* the presets popup's KNOB 3 (kind 0: the next role) and 4 (1: the next source: classic, an engine, LXR) */
 int lab_browse(int ch, int snd, int dir);       /* PRESETS: next / previous sound; returns the list index */
 void lab_browse_name(int ch, int snd, char *buf, int cap);
 int lab_browse_tag(int ch, int snd, char *tag, int cap);

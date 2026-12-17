@@ -75,7 +75,7 @@ keys, and the knob bar at the bottom shows what KNOB 1–4 do on the page you ar
 | U | undo; hold = redo |
 | SELECT | on HOME and ARP the step being edited (past the edges, the next page of the track); on TRACKS, the sound pages, MIX, IMAGER and LFO the track or drum (the master or all tracks too, where they apply); elsewhere the tempo |
 | ALGORITHM | the level of the picked track or drum; past 100, its drive. OCT- held: its delay send; OCT+ held: its reverb send |
-| PRESETS | browse the sound bank (every preset has a role: kick, snare, hat, perc, bass, synth, melody) |
+| PRESETS | browse the sound bank (every preset has a role: kick, snare, hat, perc, bass, synth, melody). While its popup is up, KNOB 3 jumps to the next role and KNOB 4 to the next source (classic, an engine category, LXR, your saves) |
 | OCT- / OCT+ | previous / next page; both together: help. Held with a step: nudge it earlier / later. Held with a channel's key (B, S, M, D or one of D's four): doubles / halves that track's length, as on TRACKS |
 | HOME held | page overview (4 × 4): SELECT chooses, releasing HOME jumps there, or press a white key |
 | PLAY / REC | start/stop, record |
@@ -126,7 +126,7 @@ off over the last moments. The settings are the song's.
 
 **Clips.** The second SEQ page is a grid: a column for each part (B S M, then the drums K S H P) and 16 rows. A clip is
 named by its part and row (B1, S2 ...) and keeps its own steps and locks, sound, mix and sends, and LFOs. KNOB 4 moves the
-row cursor, KNOB 3 the column (the track), SELECT the tempo, KNOB 2 copies the picked clip into its part's first empty one and launches that (two clicks); the picked track's column is framed (D has no clips of its own and can't be picked here). MUTE stops the picked track's clip at once, and again brings it back from its start on the next bar (within a bar's first 4 steps: at once, in time, as if cued before the bar; a part's key tap the same); hold it to clear the picked track's clip in that row. A launched clip's own LFOs start over with it (those for all tracks run on). A short tap of a part's key launches its clip in that row (held: it only picks the track) (D does nothing); where that clip is already playing, the
+row cursor, KNOB 3 the column (the track), SELECT the tempo, KNOB 2 copies the picked clip into its part's first empty one and launches that (two clicks); the picked track's column is framed (D has no clips of its own and can't be picked here). MUTE stops the picked track's clip at once, and again brings it back from its start on the next bar (within a bar's first 4 steps: at once, in time, as if cued before the bar; a part's key tap the same); hold it to clear the picked track's clip in that row. A launched clip's own LFOs start over with it (those for all tracks run on). A short tap of a part's key launches its clip in that row (held: it only picks the track) (D does nothing); hold one part's key and tap another's to copy the first track's clip in the cursor row onto the second's (its notes, not its sound; undo takes it back); where that clip is already playing, the
 key stops the part when the clip has played out (the key again launches it back). A stopped part is a muted one, and
 launching a clip or a row unmutes. The white keys launch whole rows, left to right
 being rows 1 to 16. While it plays, a launched row comes in all together, on the bar line where the longest clip playing

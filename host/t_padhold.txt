@@ -1,0 +1,18 @@
+# A track button (B S M D) previews its sound while the sequencer is stopped; the note lasts as long as the button is down
+wait 4600
+tap HOME
+wait 300
+hitlog 3
+down S
+wait 50
+echo == S down: its gate is open
+gate 1
+up S
+wait 20
+echo == S up: closed
+gate 1
+down K
+wait 50
+echo == K down
+gate 0
+up K

@@ -2988,7 +2988,12 @@ void eng_render(float *left, float *right, int n)
 {
     int done = 0, c;
     for (c = 0; c < ENG_NCH; c++)
-        if (rel_req[c]) { rel_req[c] = 0; voices[c].vgate = 0; if (note_gate[c] > 1e8f) note_gate[c] = (float)(int32_t)(g_clock - note_at[c]) * INV_SR; }
+        if (rel_req[c]) {                          /* a held note lets go: after the length a step would have given it at least */
+            const float el = (float)(int32_t)(g_clock - note_at[c]) * INV_SR, mn = len_steps(note_len[c]) * 15.0f / fx_tempo;
+            rel_req[c] = 0;
+            voices[c].vgate = el < mn ? (int32_t)((mn - el) * SR) : 0;
+            if (note_gate[c] > 1e8f) note_gate[c] = el < mn ? mn : el;
+        }
     while (q_read != q_write && n_pend < PEND) {
         pend[n_pend++] = queue[q_read];
         PL_BARRIER();

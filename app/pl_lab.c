@@ -633,6 +633,39 @@ int lab_browse(int ch, int snd, int dir)
     return i;
 }
 
+/* the presets in the list come in runs of one role (kick, snare .. synth, melody) and of one source (classic, the engine categories,
+ * LXR, your saves); a jump goes to the start of the next run of the one (kind 0: role, 1: source), or back to the start of the last */
+static int run_key(int kind, int i)
+{
+    const int nl = lxr_preset_count();
+    if (i >= LAB_NF + nl) return -2;                 /* your saves */
+    if (kind == 0) return i < LAB_NF ? role_factory(i) : role_lxr(i - LAB_NF);
+    return i < LAB_NF ? src_of(i) : NSRC - 1;
+}
+int lab_jump(int ch, int snd, int kind, int dir)
+{
+    const int n = list_len();
+    int i = list_find(&KIT(ch, snd)), j, was, tries = 0;
+    if (i < 0) i = lab_first(role_of(ch, snd));
+    was = run_key(kind, i);
+    j = i;
+    do j = ((j + dir) % n + n) % n;
+    while ((run_key(kind, j) == was || (ch == TRK_PERC && wave_sound(list_get(j, 0, 0).p))) && ++tries < n);
+    if (tries >= n) return i;                        /* (all of one kind) */
+    if (dir < 0) {                                   /* back: to the start of that run */
+        for (tries = 0; tries < n; tries++) {
+            const int k = ((j - 1) % n + n) % n;
+            if (run_key(kind, k) != run_key(kind, j) || (ch == TRK_PERC && wave_sound(list_get(k, 0, 0).p))) break;
+            j = k;
+        }
+    }
+    KIT(ch, snd) = list_get(j, 0, 0);
+    morph_fit(ch, snd);
+    kit_send(ch, snd);
+    if (!Q.playing) seq_audition(ch, snd);
+    return j;
+}
+
 void lab_browse_name(int ch, int snd, char *buf, int cap)
 {
     int i = list_find(&KIT(ch, snd));

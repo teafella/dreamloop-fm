@@ -204,11 +204,11 @@ static inline int32_t wt_read(const int16_t *tab, uint32_t ph, int bits)
 {
     const uint32_t mask = (1u << bits) - 1u, ix = ph >> (32 - bits);
     const int32_t ym = tab[(ix - 1u) & mask], y0 = tab[ix], y1 = tab[(ix + 1u) & mask], y2 = tab[(ix + 2u) & mask],
-                  t = (int32_t)((ph >> (17 - bits)) & 0x7FFFu);          /* the way on to the next point, Q15 */
-    int64_t c = (int64_t)(y2 - ym) + 3 * (y0 - y1);                      /* y0 + t (c1 + t (c2 + t c3)) / 2 */
-    c = 2 * ym - 5 * y0 + 4 * y1 - y2 + (c * t >> 15);
-    c = (y1 - ym) + (c * t >> 15);
-    return y0 + (int32_t)(c * t >> 16);
+                  t = (int32_t)((ph >> (22 - bits)) & 0x3FFu);           /* the way on to the next point, Q10 (32 bit maths: no 64 bit multiplies) */
+    int32_t c = (y2 - ym) + 3 * (y0 - y1);                               /* y0 + t (c1 + t (c2 + t c3)) / 2 */
+    c = 2 * ym - 5 * y0 + 4 * y1 - y2 + (c * t >> 10);
+    c = (y1 - ym) + (c * t >> 10);
+    return y0 + (c * t >> 11);
 }
 
 /* the gain that holds a crossfade's RMS: mix (1 - mu) A + mu B has (1 - mu)^2 + mu^2 + 2 mu (1 - mu) rho of a wave's
@@ -310,10 +310,10 @@ static void wt_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
     int32_t amp = v->env[0], mq = v->f[0] << 8;
     uint32_t inc2, ic1, ic2;
     v->inc[1] = v->inc[0] >> 1;
-    inc2 = wt_cents(acid_inc((int32_t)v->k[0] + clamp(p[9], -24, 24) * 16), dc + t->fine);
+    inc2 = (o2 || xm) ? wt_cents(acid_inc((int32_t)v->k[0] + clamp(p[9], -24, 24) * 16), dc + t->fine) : 0u;   /* (what is turned down costs nothing) */
     v->inc[2] = inc2;
-    ic1 = wt_cents(v->inc[0], ucents);
-    ic2 = wt_cents(v->inc[0], -ucents);
+    ic1 = uni ? wt_cents(v->inc[0], ucents) : 0u;
+    ic2 = uni ? wt_cents(v->inc[0], -ucents) : 0u;
     for (i = 0; i < n; i++) {
         int32_t w = 0, x, a, y2r = 0;
         uint32_t phr = ph;
@@ -326,16 +326,16 @@ static void wt_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
             if (use_b) {
                 const int32_t wb = pwm ? (int32_t)(((int64_t)(w - wt_read(ta, phr + pwd, bits)) * pwg) >> 12)
                                        : wt_read(tb, phr, bits);
-                w += (int32_t)(((int64_t)(wb - w) * (mq >> 8)) >> 15);
-                w = (int32_t)(((int64_t)w * gq) >> 16);
+                w += ((wb - w) * (mq >> 9)) >> 14;
+                w = (w * (gq >> 3)) >> 13;
             }
-            if (uni) w = (int32_t)(((int64_t)(w + wt_read(ta, pc1, bits) + wt_read(ta, pc2, bits)) * 591) >> 10);
+            if (uni) w = ((w + wt_read(ta, pc1, bits) + wt_read(ta, pc2, bits)) * 591) >> 10;
         }
         mq += mstep;
         gq += gstep;
         x = w;
-        if (o2) x += (int32_t)(((int64_t)y2r * o2) >> 15);
-        x += PL_SINE[ph1 >> 22] * sub >> 16;                                /* SUB, half a level */
+        if (o2) x += (y2r * o2) >> 15;
+        if (sub) x += PL_SINE[ph1 >> 22] * sub >> 16;                       /* SUB, half a level */
         {
             const uint32_t nph = ph + v->inc[0];
             if (xm < 0 && nph < ph) ph2 = (uint32_t)(((uint64_t)nph * inc2) / (v->inc[0] | 1u));   /* sync: osc 2 restarts with osc 1 */

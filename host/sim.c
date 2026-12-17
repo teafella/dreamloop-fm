@@ -442,6 +442,98 @@ static void presetwalk(int expect)
     if (bad || lxr != expect) exit(1);
 }
 
+
+#include <time.h>
+/* costall: the DSP cost of every factory and LXR preset on its own (percent of real time on this machine), tab separated */
+static double cost_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+static float cost_l[44100 * 3 + 128], cost_r[44100 * 3 + 128];
+static sound_t cost_kit[ENG_NBANK][ENG_NCH][ENG_NSND];
+static double cost_run(const sound_t *snd, int ch)
+{
+    int o, rep;
+    double best = 1e9;
+    memset(cost_kit, 0, sizeof cost_kit);
+    if (snd) cost_kit[0][ch][0] = *snd;
+    eng_init(44100);
+    eng_set_kit_source(cost_kit, sizeof(sound_t), (int)offsetof(sound_t, p));
+    eng_set_mix(1.0f, 0.0f, 0.0f, 0.0f); eng_set_tempo(120.0f); eng_set_master(1.0f);
+    for (rep = 0; rep < 3; rep++) {
+        const double t0 = cost_now();
+        double c;
+        for (o = 0; o < 44100 * 3; o += 64) {
+            if (snd && o % 11008 == 0) eng_trigger(ch, 0, eng_now() + 8, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0, 0.0f, 0);
+            eng_render(cost_l + o, cost_r + o, 64);
+        }
+        c = (cost_now() - t0) / 3.0 * 100.0;
+        if (c < best) best = c;
+    }
+    return best;
+}
+static void costall(void)
+{
+    const int n = LAB_NF + lxr_preset_count();
+    double base[ENG_NCH];
+    int i;
+    for (i = 0; i < ENG_NCH; i++) base[i] = cost_run(0, i);
+    for (i = 0; i < n; i++) {
+        sound_t s;
+        uint8_t set[LXR_NPARAM];
+        int lk, j;
+        if (i >= LAB_NF) {                       /* an LXR kit drum: its kind is the voice (bass drum, snare, cymbal, hat, open hat) */
+            memset(&s, 0, sizeof s);
+            lxr_preset(i - LAB_NF, &lk, set);
+            s.p[0] = (float)PL_LXR; s.p[1] = (float)lk;
+            for (j = 0; j < LXR_NPARAM; j++) lxr_put(s.p, j, set[j]);
+            s.p[17] = 1.0f;
+            lxr_preset_name(i - LAB_NF, s.name, NAME_N);
+            printf("COST\t%d\t%d\t%d\t%s\t%.4f\n", i, 6, 100 + lk, s.name, cost_run(&s, 3) - base[3]);
+            continue;
+        }
+        s = lab_factory(i);
+        {
+        const int ch = 0, kind = lab_engine(s.p) ? 4 : lab_synth(s.p) ? 3 : (int)(s.p[0] + 0.5f);
+        printf("COST\t%d\t%d\t%d\t%s\t%.4f\n", i, kind, lab_engine(s.p) ? lab_model(s.p) : -1, s.name, cost_run(&s, ch) - base[ch]);
+        }
+    }
+    for (i = 0; i < HORT_NMODEL; i++) {          /* every model on its own, a plain sustained sound on lane 0 */
+        sound_t s;
+        memset(&s, 0, sizeof s);
+        s.p[0] = 4.0f; s.p[1] = (float)i; s.p[17] = 1.0f;
+        s.x[X_SUS] = 127; s.x[X_REL] = 40;
+        if (i >= 14 && i <= 20) continue;
+        printf("MODEL\t%d\t%s\t%s\t%.4f\n", i, hort_name(i), hort_cat_name(hort_cat(i)), cost_run(&s, 0) - base[0]);
+    }
+    for (i = 0; i < 7; i++) printf("BASE\t%d\t%.4f\n", i, base[i]);
+}
+
+
+static void costwave(void)
+{
+    static const struct { const char *n; int o2, sub, xm, uni, morph, pw, shape; } V[] = {
+        {"1 osc: osc 1 only", 0, 0, 0, 0, 0, 64, 0},
+        {"1 osc + MORPH 50%", 0, 0, 0, 0, 64, 64, 0},
+        {"1 osc + PW (saw to pulse)", 0, 0, 0, 0, 64, 20, 0},
+        {"1 osc + SUB", 0, 80, 0, 0, 0, 64, 0},
+        {"2 oscs: osc 1 + osc 2 (saw)", 90, 0, 0, 0, 0, 64, 64},
+        {"2 oscs + FM (XMOD)", 90, 0, 80, 0, 0, 64, 0},
+        {"2 oscs + sync", 90, 0, -80, 0, 0, 64, 127},
+        {"3 oscs: osc 1 + 2 unison copies", 0, 0, 0, 90, 0, 64, 0},
+        {"3 oscs: osc 1 + osc 2 + unison", 90, 0, 0, 90, 0, 64, 64},
+        {"everything: osc 2, FM, unison, sub, PW, MORPH", 90, 80, 80, 90, 64, 20, 64},
+    };
+    double base = cost_run(0, 0);
+    unsigned i;
+    for (i = 0; i < sizeof V / sizeof V[0]; i++) {
+        sound_t s;
+        memset(&s, 0, sizeof s);
+        s.p[0] = 4.0f; s.p[1] = (float)HORT_WTAB; s.p[17] = 1.0f;
+        s.p[2] = 20; s.p[3] = (float)V[i].morph; s.p[4] = (float)V[i].pw; s.p[5] = (float)V[i].o2; s.p[6] = (float)V[i].shape;
+        s.p[7] = (float)V[i].sub; s.p[8] = (float)V[i].xm; s.p[9] = 7; s.p[10] = 20; s.p[11] = (float)V[i].uni;
+        s.x[X_SUS] = 127; s.x[X_REL] = 40;
+        printf("WAVE\t%s\t%.4f\n", V[i].n, cost_run(&s, 0) - base);
+    }
+}
+
 int main(int argc, char **argv)
 {
     FILE *sf;
@@ -1211,6 +1303,20 @@ int main(int argc, char **argv)
                 if (st->on && st->met > 1) { char m[5]; sub_text(st, m); printf("%s", m); }
             }
             printf("\n");
+        }
+        else if (!strcmp(cmd, "preset")) {        /* the shown sound's list place and role */
+            char nm[40];
+            lab_browse_name(Q.cur, CH[Q.cur].last.snd & 3, nm, sizeof nm);
+            printf("preset: %s (%s)\n", nm, lab_role_name(lab_role(&KIT(Q.cur, CH[Q.cur].last.snd & 3))));
+        }
+        else if (!strcmp(cmd, "costall")) costall();
+        else if (!strcmp(cmd, "costwave")) costwave();
+        else if (!strcmp(cmd, "gate")) {         /* gate T: how long the note sounding on track T (0..3) holds its gate: 1e9 s, a key held down; or "none" */
+            float secs = 0.0f, gate = 0.0f;
+            const int t = atoi(a) & 3;
+            if (eng_voice_age(t == TRK_PERC ? TRK_PERC + (CH[t].last.snd & 3) : t, t == TRK_PERC ? CH[t].last.snd & 3 : 0, &secs, &gate))
+                printf("gate %d: %s\n", t, gate > 1e8f ? "held" : "closed");
+            else printf("gate %d: none\n", t);
         }
         else if (!strcmp(cmd, "steplen")) {      /* the current track's notes: step:length (1..12) */
             int i, t = a[0] ? atoi(a) : Q.cur;

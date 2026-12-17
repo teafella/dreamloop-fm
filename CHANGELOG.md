@@ -11,6 +11,9 @@ Newest first.
   never on a drum track. (Called "wave" because "synth" is already a VOICE.) Locks, LFOs and the matrix reach WAVE, MORPH, PW, O2,
   O2 SHP and SUB; envelope 2 reaches all twelve. There is no third oscillator: the sub is the only voice below osc 1.
 - **A notch filter:** a new filter type after the shelves (filter 1, one more click right of "hi shelf") and a seventh place on filter 2.
+- **CLIPS: copy a clip between tracks.** Hold one track's key and tap another's: the cursor row's clip of the first goes onto the second (notes and length; undo takes it back).
+- **The presets popup** (after turning PRESETS): KNOB 3 jumps to the next role (kick, snare, hat, perc, bass, synth, melody), KNOB 4 to the next source (classic, an engine category, LXR, your saves).
+- **A held key or track button holds its note** as long as it is down (at least the step's length); REC records the length you held.
 - **Chorus and phaser are send effects, one send each per sound** (EDIT, OUT: CHORUS and PHASER, where the per sound EQ was; locks and LFOs reach them). The page's first knob is the RETURN. **The per sound EQ is gone**: the factory sounds that used it have a bell filter instead (filter 1 for the drums, filter 2 for the synths), and the bell's resonance is now its gain, -18 to +18 dB, flat in the middle. An old song's EQ settings are dropped.
 - **The Compressor page moved from FX to GLO, as its second page** (MIX, Compressor, Spectrum, Imager, Setup). FX again now goes Delay, Reverb, Distortion, Chorus, Phaser.
 - **Three new FX pages after Reverb: DISTORTION** (9 types), **CHORUS** and **PHASER**, ported from InfeKt-FM1. They sit on the

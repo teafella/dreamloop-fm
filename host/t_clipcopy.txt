@@ -1,0 +1,40 @@
+# CLIPS: hold one track's key and tap another's: the cursor row's clip of the first is copied to the second
+wait 4600
+setstep 0 0
+setstep 0 4
+setstep 0 8
+setstep 0 12
+tap SEQ
+wait 400
+clips
+echo == B has a clip, S none
+steps 0
+steps 1
+echo == two keys drummed together copy nothing
+down K
+down S
+wait 50
+up K
+up S
+wait 100
+steps 1
+echo == hold B, tap S: S gets B's clip in this row; nothing is launched
+down K
+wait 300
+tap S
+wait 100
+up K
+wait 300
+steps 1
+clips
+echo == hold S, tap H (the M track): M gets it; then undo
+down S
+wait 300
+tap H
+wait 100
+up S
+wait 200
+steps 2
+tap UNDO
+wait 200
+steps 2

@@ -1,0 +1,28 @@
+# the presets popup: KNOB 3 jumps to the next role, KNOB 4 to the next source (classic, an engine category, LXR)
+wait 4600
+tap HOME
+wait 300
+tap S
+wait 300
+turn PRESETS 1
+preset
+echo == KNOB 3: next role
+turn K3 1
+preset
+turn K3 1
+preset
+turn K3 -1
+preset
+echo == KNOB 4: next source
+turn K4 1
+preset
+turn K4 1
+preset
+turn K4 1
+preset
+turn K4 -1
+preset
+echo == KNOB 3 without the popup is the page's knob
+wait 2500
+turn K3 1
+preset
