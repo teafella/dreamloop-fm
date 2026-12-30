@@ -1,0 +1,60 @@
+# SONG: hold a part key, KNOB 3 (the part) and KNOB 4 (the row) carry its clip, letting go drops it: the two clips change places
+wait 4600
+clipnote 0 0 0
+clipnote 0 0 4
+clipnote 2 0 1
+clipnote 2 0 2
+clipnote 0 1 8
+clipnote 1 3 0 
+tap SEQ
+wait 200
+tap SEQ
+wait 400
+echo == a song of two rows: row 1 plays clip 1 of every part; row 2 plays B3
+turn K4 1
+turn K4 1
+wait 1600
+turn K2 2
+wait 200
+clips
+shot song_a
+echo == a tap on S is still its mute (on release)
+turn K4 -1
+tap S
+wait 200
+shot song_mute
+tap S
+wait 200
+echo == hold B on row 1, carry it down to row 2 (the same part): they swap clip numbers
+down K
+wait 200
+turn K4 1
+wait 100
+shot song_drag
+up K
+wait 300
+clips
+echo == hold B on row 2, carry it to part S on row 1: across parts, the notes go too
+turn K4 1
+turn K4 -1
+down K
+wait 200
+turn K3 1
+turn K4 -1
+wait 100
+shot song_cross
+up K
+wait 300
+clips
+clipsteps 0 0
+clipsteps 0 1
+clipsteps 1 0
+clipsteps 1 1
+clipsteps 2 0
+clipsteps 2 1
+echo == undo
+tap UNDO
+wait 200
+clips
+clipsteps 1 0
+clipsteps 1 1

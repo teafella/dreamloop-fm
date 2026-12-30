@@ -186,6 +186,8 @@ void toast(const char *msg)
 {
     pl_strncpy(U.toast, msg, sizeof U.toast);
     U.toast_at = now_ms;
+    U.toast_len = 1400u;
+    U.toast_new = 1;
     U.toast_on = 1;
 }
 
@@ -319,6 +321,7 @@ static int song_leave(void)                /* a clip launched: the song is off; 
     return 1;
 }
 /* the lanes a part key stands for: its own; D's all four drums */
+static int key_lane_of(int b) { return b >= BK_S1 ? TRK_PERC + b - BK_S1 : b < TRK_PERC ? b : -1; }   /* a part key's lane, -1: D as a whole */
 static int key_lanes(int b) { return b < TRK_PERC ? 1 << b : b == BK_P ? DRUM_LANES : 1 << (TRK_PERC + b - BK_S1); }
 
 static void go_page(int p)
@@ -785,42 +788,84 @@ static void song_insert(void)                         /* a copy of the selected 
     ui_mark_dirty();
 }
 
+/* CLIPS, OCT- / OCT+: the clips every part plays now (and the mutes) as a new song row below the one last played,
+ * and the song page with it selected: the song carries on from there with the same clips */
+static void song_capture(void)
+{
+    int l, m = 0;
+    songrow_t *r;
+    if (S.list.n >= SONG_MAX) { toast("list is full"); return; }
+    undo_break();
+    undo_touch(U_SONG, 0, 0);
+    song_row_insert(U.sel_slot);
+    r = song_row(++U.sel_slot);
+    for (l = 0; l < NLANE; l++) row_set_clip(r, l, CL.row[l]);
+    r->rep = 1;
+    for (l = 0; l < TRK_PERC; l++) m |= CH[l].mute << l;
+    r->mute = (uint8_t)(m | CH[TRK_PERC].smute << 4);      /* (D as a whole is never muted in a row) */
+    toastf("row %d: the clips playing", U.sel_slot + 1);
+    go_page(PG_SONG);
+}
+
 /* KNOB 4 past the last row: the first click says so, a second one while it says so makes the copy */
 #define SONG_ASK_MS 1400u                              /* (as long as the message shows) */
 static uint16_t add_ask PL_POOL;                       /* the row asked about, from 1; CLIPS KNOB 2's clip from 128 (0: none) */
 static uint32_t add_ask_at PL_POOL;
 
-/* CLIPS KNOB 2: the picked clip into its part's first empty one, which is then launched. Two clicks, as a new row
+/* CLIPS KNOB 2: the picked clip into the same part's clip one row below (over what is there). Two clicks, as a new row
  * on SONG */
 static void clip_dup(void)
 {
-    const int l = cur_lane(), src = CL.cursor, ask = 128 + l * SONG_MAX + src;
+    const int l = cur_lane(), src = CL.cursor, w = src + 1, ask = 128 + l * SONG_MAX + src;
     const int asked = add_ask == ask && now_ms - add_ask_at <= SONG_ASK_MS;
     const char c = "BSMKSHP"[l];
-    int w, i = 0;
     add_ask = 0;
-    for (w = 0; w < SLOTS; w++) {                      /* empty, and no row of the song asks for it */
-        if (w == src || clip_has_notes(w, l)) continue;
-        for (i = 0; i < S.list.n && row_clip(song_row(i), l) != w; i++) {}
-        if (i == S.list.n) break;
-    }
     if (!clip_has_notes(src, l)) toast("nothing to copy");
-    else if (w == SLOTS) toast("no empty clip");
+    else if (w >= SLOTS) toast("no row below");
     else if (!asked) {
         add_ask = (uint16_t)ask;
         add_ask_at = now_ms;
-        toastf("turn again: copy %c%d to %c%d", c, src + 1, c, w + 1);
+        toastf(clip_has_notes(w, l) ? "turn again: copy %c%d over %c%d" : "turn again: copy %c%d to %c%d", c, src + 1, c, w + 1);
     } else {
         undo_break();
         undo_touch(U_PATTERN, w, 0);
         if (!clip_copy(w, src, l)) toast("locks full");
         else toastf("%c%d copied to %c%d", c, src + 1, c, w + 1);
         undo_break();
-        CL.cursor = (uint8_t)w;
-        song_leave();
-        clip_launch(l, w);
+        CL.cursor = (uint8_t)w;                        /* (the cursor goes to the copy; it does not start) */
         U.full_redraw = 1;
     }
+}
+
+/* SONG: a part's key held picks up that part's clip of the selected row; KNOB 3 (the part) and KNOB 4 (the row) carry it, and letting go drops
+ * it: the clip there and this one change places. A tap of the key is still its row's mute (now on its release) */
+static int8_t drag_key PL_POOL;                        /* 1 + the part key held (0: none) */
+static int8_t drag_lane PL_POOL, drag_row PL_POOL, drag_moved PL_POOL;   /* where it is carried to */
+int ui_song_drag(int *row, int *lane, int *from_lane)   /* a clip is carried: 1, with where to, and the part it came from */
+{
+    if (!drag_key || !drag_moved) return 0;
+    *row = drag_row; *lane = drag_lane; *from_lane = key_lane_of(drag_key - 1);
+    return 1;
+}
+
+/* CLIPS: the same hold on a track's key picks up its clip of the cursor row; KNOB 3 (the part) and KNOB 4 (the row) carry it, letting go drops it
+ * there (the two clips change places). Without a knob turn the key is what it was: a tap launches, a held key copies and clears */
+static int8_t drag_src PL_POOL;                        /* the row its clip was picked up from */
+static uint32_t drag_t PL_POOL;                        /* when the key went down: held this long it looks lifted, before any knob turn */
+#define LIFT_MS 350u
+int ui_clip_drag(int *row, int *lane, int *src_row, int *src_lane)   /* CLIPS: a clip is carried: 1, with where to and where from */
+{
+    if (U.page != PG_PATTERN || !drag_key || (!drag_moved && now_ms - drag_t < LIFT_MS)) return 0;
+    *row = drag_row; *lane = drag_lane; *src_row = drag_src; *src_lane = key_lane_of(drag_key - 1);
+    return 1;
+}
+static void clips_carry(int k, int d)
+{
+    if (k == 2) drag_lane = (int8_t)((drag_lane + (d > 0 ? 1 : NLANE - 1)) % NLANE);
+    else drag_row = (int8_t)pl_clampi(drag_row + d, 0, SLOTS - 1);
+    drag_moved = 1;
+    toastf("%c%d > %c%d: let go to swap", "BSMKSHP"[key_lane_of(drag_key - 1)], drag_src + 1, "BSMKSHP"[drag_lane], drag_row + 1);
+    U.full_redraw = 1;
 }
 
 static void song_knob(int k, int d)   /* 1 repeats, 2 the picked part's clip, 3 the part (the column), 4 pick one (past the end: a new one) */
@@ -828,6 +873,15 @@ static void song_knob(int k, int d)   /* 1 repeats, 2 the picked part's clip, 3 
     songrow_t *r = song_row(U.sel_slot);
     const int asked = add_ask == U.sel_slot + 1 && now_ms - add_ask_at <= SONG_ASK_MS;
     add_ask = 0;                                       /* (any other turn takes the question back) */
+    if (drag_key) {                                    /* a clip in the hand: the part and the row are where it goes */
+        if (k == 2) drag_lane = (int8_t)((drag_lane + (d > 0 ? 1 : NLANE - 1)) % NLANE);
+        else if (k == 3) drag_row = (int8_t)pl_clampi(drag_row + d, 0, S.list.n - 1);
+        else return;
+        drag_moved = 1;
+        toastf("row %d %c > row %d %c: let go to swap", U.sel_slot + 1, "BSMKSHP"[key_lane_of(drag_key - 1)], drag_row + 1, "BSMKSHP"[drag_lane]);
+        U.full_redraw = 1;
+        return;
+    }
     if (k == 1) song_set_clip(CL.part, pl_clampi(row_clip(r, CL.part) + d, 0, SLOTS - 1));
     else if (k == 0) {
         undo_touch(U_SONG, 0, 0);
@@ -1076,7 +1130,8 @@ static void knob(int k, int d)
         break;
     }
     case PG_PATTERN:
-        if (k == 0) { S.bpm = (uint8_t)pl_clampi(S.bpm + d, 40, 240); ui_mark_dirty(); }
+        if (drag_key && (k == 2 || k == 3)) clips_carry(k, d);   /* a clip in the hand */
+        else if (k == 0) SET.quant = (uint8_t)pl_clampi(SET.quant + d, 0, 6);   /* (a device setting, kept with the others) */
         else if (k == 1) { if (d > 0) clip_dup(); }
         else if (k == 3) { CL.cursor = (uint8_t)pl_clampi(CL.cursor + d, 0, SLOTS - 1); U.full_redraw = 1; }
         else {                                        /* the column: B S M, then D's drums */
@@ -1100,7 +1155,7 @@ static void knob(int k, int d)
         else if (k == 1) { SET.usb_only = (uint8_t)pl_clampi(SET.usb_only + d, 0, 4); plat_set_usb_only(SET.usb_only > 3 ? 3 : SET.usb_only); }
         else if (k == 2) { SET.leds = (uint8_t)pl_clampi(SET.leds + d, 0, 2); plat_set_leds_level(SET.leds); }
         else if (tracks_held() >= 0) {   /* a track key held: KNOB 4 the notes in channel */
-            SET.notes_ch = (uint8_t)pl_clampi(SET.notes_ch + d, 0, 16);
+            SET.notes_ch = (uint8_t)(d > 0);
             key_used[BLACK_KEY[BK_K + tracks_held()]] = 1;
         }
         else { SET.sync = SYNC_ORDER[pl_clampi(sync_pos(SET.sync) + d, 0, plat_bt_avail() ? 4 : 2)]; sync_apply(); }
@@ -1326,12 +1381,18 @@ static void humanize(int ch)
     ui_mark_dirty();
 }
 
+static void toast_for(const char *msg, uint32_t ms)   /* a message that stays up longer than the usual 1.4 s */
+{
+    toast(msg);
+    U.toast_len = (uint16_t)ms;
+}
+
 static void save_sound(void)
 {
     int slot = lab_store_user(Q.cur, snd_cur(), -1);
     if (slot < 0) { toast("user bank full (32)"); return; }
     plat_save_user();
-    toastf("saved as user %02d", slot + 1);
+    { char m[32]; g_fmt(m, sizeof m, "saved as user %02d", slot + 1); toast_for(m, 2500u); }
 }
 
 static void lib_saved(int slot)
@@ -1339,7 +1400,7 @@ static void lib_saved(int slot)
     SET.lib_open = (uint8_t)(slot + 1);
     plat_save_user();
     U.pop[slot] = 0;
-    toastf("saved to %02d", slot + 1);
+    { char m[32]; g_fmt(m, sizeof m, "saved to %02d", slot + 1); toast_for(m, 2500u); }
 }
 
 static void lib_save_now(int slot)               /* erases and writes at once: audible while playing */
@@ -1364,8 +1425,8 @@ static void lib_save_flush(void)
 
 static void lib_save(int slot)
 {
-    if (!Q.playing) { lib_save_flush(); lib_save_now(slot); return; }
-    U.save_slot = slot + 1;                       /* playing: in the background (saves_run) */
+    lib_save_flush();                             /* (an earlier one still on its way: done first) */
+    U.save_slot = slot + 1;                       /* in the background (saves_run), playing or not: stopped, the screen stays alive while it writes */
     U.save_told = 0;
     toastf("saving %02d...", slot + 1);
 }
@@ -1406,7 +1467,7 @@ static void lib_load(int slot)
     U.full_redraw = 1;
 }
 
-static void clear_action(int wipe)                /* CLEAR held: what it clears depends on the page; wipe: MUTE held on CLIPS */
+static void clear_action(void)                    /* CLEAR held: what it clears depends on the page */
 {
     char msg[40];
     switch (U.page) {
@@ -1415,18 +1476,21 @@ static void clear_action(int wipe)                /* CLEAR held: what it clears 
         pl_memset(S.pat[Q.cur_slot].fx, 0, sizeof S.pat[Q.cur_slot].fx);
         toast("fx lane cleared");
         break;
-    case PG_PATTERN: {                             /* the cursor row; a part key held: that clip of it */
-        const int h = tracks_held(), dr = parts_held(), mask = h >= 0 ? key_lanes(h) : dr >= 0 ? key_lanes(BK_S1 + dr) : wipe ? 1 << cur_lane() : 0;
-        int l;
-        undo_touch(U_PATTERN, CL.cursor, 0);
-        if (mask) {
-            for (l = 0; l < NLANE; l++) if ((mask >> l) & 1) clip_clear(CL.cursor, l);
-            if (h >= 0 || dr >= 0) key_used[BLACK_KEY[h >= 0 ? BK_K + h : BK_S1 + dr]] = 1;
-            toastf("%c%d cleared", h >= 0 ? "BSMD"[h] : dr >= 0 ? "KSHP"[dr] : "BSMKSHP"[cur_lane()], CL.cursor + 1);
-        } else {
-            pattern_clear(CL.cursor);
-            toastf("row %d cleared", CL.cursor + 1);
+    case PG_PATTERN: {                             /* a row's white key held: that row; else the picked part's clip in the cursor row (a part key held: that part's) */
+        const int h = tracks_held(), dr = parts_held(), mask = h >= 0 ? key_lanes(h) : dr >= 0 ? key_lanes(BK_S1 + dr) : 1 << cur_lane();
+        int l, row = -1;
+        for (l = 0; l < 16; l++) if ((prev.keys >> WHITE_KEY[l]) & 1u) row = l;
+        if (row >= 0) {                            /* a row's white key held: that whole row */
+            undo_touch(U_PATTERN, row, 0);
+            pattern_clear(row);
+            key_used[WHITE_KEY[row]] = 1;
+            toastf("row %d cleared", row + 1);
+            break;
         }
+        undo_touch(U_PATTERN, CL.cursor, 0);
+        for (l = 0; l < NLANE; l++) if ((mask >> l) & 1) clip_clear(CL.cursor, l);
+        if (h >= 0 || dr >= 0) key_used[BLACK_KEY[h >= 0 ? BK_K + h : BK_S1 + dr]] = 1;
+        toastf("%c%d cleared", h >= 0 ? "BSMD"[h] : dr >= 0 ? "KSHP"[dr] : "BSMKSHP"[cur_lane()], CL.cursor + 1);
         break;
     }
     case PG_SONG:                                  /* the selected row */
@@ -1509,7 +1573,17 @@ void ui_grid_track(int ch)
 static void pattern_pick(int w)
 {
     char msg[32];
-    const int was = song_leave();
+    int l, was, waits = 0;
+    for (l = 0; l < NLANE; l++) waits |= CL.next[l] == w;
+    if (Q.playing && waits && !(S.song_on)) {        /* the row is waiting to come in: pressed again, it does not */
+        for (l = 0; l < NLANE; l++) if (CL.next[l] == w) CL.next[l] = -1;
+        if (Q.queued == w) Q.queued = -1;
+        CL.cursor = (uint8_t)w;
+        toastf("row %d cancelled", w + 1);
+        U.full_redraw = 1;
+        return;
+    }
+    was = song_leave();
     row_launch(w);
     CL.cursor = (uint8_t)w;
     if (Q.playing) {
@@ -1618,36 +1692,51 @@ void ui_grid_pad(int ch, int vel)
     track_pad(ch, 0);
     seq_hit_vol(0);
 }
-/* Notes in (2.0.1): a pad controller (an SPD, a drum module, a DAW) on MIDI IN or over USB plays the tracks, on
- * the channel SET.notes_ch. The General MIDI drum notes go to the track and sound they stand for; any other note
- * to note % 16 (B, S, M by fours, then D-K S H P). The velocity counts; REC on: recorded, as the black keys. */
+/* Notes in: a keyboard or a computer on MIDI IN or over USB plays a track at the pitch it sends (note 60 is the
+ * track's own note, a semitone per note, five octaves either way). Channel 1 plays the selected track; channels 2..8
+ * play B, S, M, D-K, D-S, D-H, D-P whatever is selected; others are ignored. The velocity counts; a sound with sustain
+ * holds until the note off; REC on and playing: recorded, as the keys. SET.notes_ch: 0 off, else on. */
 uint8_t notes_last[3];
-static int gm_note(int n)                /* track * 4 + sound, -1: not a GM drum this knows. Drums: all on D */
-{
-    switch (n) {
-    case 36: case 35: case 33: case 34: return 12;                                     /* D-K */
-    case 38: case 40: case 37: case 39: return 13;                                     /* D-S: snare, rim, clap */
-    case 42: case 44: case 46: case 49: case 57: case 55: case 52: return 14;          /* D-H: hats, crashes */
-    case 41: case 43: case 45: case 47: case 48: case 50:                              /* D-P: toms, ride, perc */
-    case 51: case 53: case 59: case 54: case 56: case 58: return 15;
-    default: return -1;
-    }
-}
+static int8_t notes_held_ch PL_POOL, notes_held_snd PL_POOL, notes_held_note PL_POOL, notes_held_midi PL_POOL;   /* 1 + the track, its sound, the note and channel held */
 void ui_notes_in(uint8_t status, uint8_t note, uint8_t vel)
 {
-    int m, tr, snd, v;
-    int8_t keep;
-    if (!SET.notes_ch || (status & 0xF0u) != 0x90u || vel == 0 || (status & 15u) + 1u != SET.notes_ch) return;
-    m = gm_note(note & 0x7F);
-    if (m < 0) m = note % 16;
-    tr = m / 4; snd = tr == TRK_PERC ? m % 4 : 0;
-    notes_last[0] = note; notes_last[1] = vel; notes_last[2] = (uint8_t)(m + 1);
+    int ch, snd, v, pit, keep;
+    const int ty = status & 0xF0u, mch = status & 15;
+    if (!SET.notes_ch || mch > 7) return;
+    note &= 0x7F;
+    if (ty == 0x80 || (ty == 0x90 && vel == 0)) {                   /* the note lets go */
+        if (notes_held_ch && notes_held_note == (int8_t)note && notes_held_midi == mch) {
+            if (seq_release(notes_held_ch - 1, notes_held_snd)) ui_mark_dirty();
+            notes_held_ch = 0;
+        }
+        return;
+    }
+    if (ty != 0x90) return;
+    if (prev.keys & (1u << BLACK_KEY[BK_MUTE])) return;             /* (MUTE held: the keys mute tracks, not these) */
+    if (mch == 0) { ch = Q.cur; snd = CH[ch].last.snd & 3; }
+    else if (mch <= 3) { ch = mch - 1; snd = CH[ch].last.snd & 3; }
+    else { ch = TRK_PERC; snd = mch - 4; }
+    pit = pl_clampi((int)note - 60, -KEYS_RANGE, KEYS_RANGE);
+    notes_last[0] = note; notes_last[1] = vel; notes_last[2] = (uint8_t)(ch * 4 + snd + 1);
     if (U.page == PG_SETUP) U.full_redraw = 1;
     v = 1 + (int)(7.0f * pl_powf((float)vel / 127.0f, 0.7f) + 0.5f);
-    keep = CH[tr].last.snd;
-    CH[tr].last.snd = (int8_t)snd;       /* (this hit's sound: what it records and plays) */
-    ui_grid_pad(tr, v);
-    CH[tr].last.snd = keep;
+    U.pad_flash[ch] = 6;
+    keep = CH[ch].last.snd;
+    CH[ch].last.snd = (int8_t)snd;                                  /* (this hit's sound: what it records and plays) */
+    seq_hit_vol(v);
+    seq_hit_pit(pit);
+    if (rec && Q.playing) {
+        undo_touch(U_CLIPS, ALL_LANES, 0);
+        if (seq_live_pad(ch)) ui_mark_dirty();
+    } else {
+        seq_hit_hold(1);
+        seq_audition(ch, snd);
+        seq_hit_hold(0);
+    }
+    seq_hit_pit(SEQ_NO_PIT);
+    seq_hit_vol(0);
+    CH[ch].last.snd = (int8_t)keep;
+    notes_held_ch = (int8_t)(ch + 1); notes_held_snd = (int8_t)snd; notes_held_note = (int8_t)note; notes_held_midi = (int8_t)mch;
 }
 
 void ui_grid_padmode(void)               /* the pad controller: punch-ins <-> finger drumming */
@@ -2056,7 +2145,6 @@ static void sound_mute(int snd)          /* P: one of its sounds, so just the st
 #define COPY_HOLD_MS 150u                    /* held this long first: two keys drummed together copy nothing */
 static uint32_t lane_down_t[BK_S4 + 1];
 
-static int key_lane(int b) { return b >= BK_S1 ? TRK_PERC + b - BK_S1 : b < TRK_PERC ? b : -1; }
 
 /* page k of track `from` as track `to` will have it: a drum plays its own sound; a synth has the one */
 static void copy_page(step_t *buf, const track_t *src, int k, int from, int to)
@@ -2091,18 +2179,13 @@ static int copy_need(const track_t *src, const track_t *dst, int from, int to)
     return need;
 }
 
-static void track_copy_rows(int srow, int from, int drow, int to)   /* the clip of lane `from` in row srow, as lane `to`'s in row drow */
+static int track_copy_core(int srow, int from, int drow, int to)   /* 0: no room for the steps. The caller undoes and says */
 {
     const track_t *src = &S.pat[srow].t[from];
     track_t *dst = &S.pat[drow].t[to];
     step_t buf[STEPS];
     int k;
-    undo_break();                            /* an undo step of its own */
-    undo_touch(U_TRACK, drow, to);
-    if (!pages_room(copy_need(src, dst, from, to)) && !pages_room(copy_need(src, dst, from, to))) {   /* (again: the first */
-        toast("no room for more steps");                                     /* look may have freed hidden pages) */
-        return;
-    }
+    if (!pages_room(copy_need(src, dst, from, to)) && !pages_room(copy_need(src, dst, from, to))) return 0;   /* (again: the first look may have freed hidden pages) */
     lk_clear_lane(drow, to);
     trk_wipe(dst);
     for (k = 0; k < trk_npages(src); k++) {
@@ -2111,19 +2194,142 @@ static void track_copy_rows(int srow, int from, int drow, int to)   /* the clip 
     }
     dst->len = src->len;
     dst->div = src->div;
+    return 1;
+}
+static void track_copy_rows(int srow, int from, int drow, int to)   /* the clip of lane `from` in row srow, as lane `to`'s in row drow */
+{
+    undo_break();                            /* an undo step of its own */
+    undo_touch(U_TRACK, drow, to);
+    if (!track_copy_core(srow, from, drow, to)) {
+        toast("no room for more steps");
+        return;
+    }
     undo_break();
     toastf("%s copied to %s", lane_name(from), lane_name(to));
     ui_mark_dirty();
 }
 static void track_copy(int from, int to) { track_copy_rows(CL.row[from], from, CL.row[to], to); }
 
+/* a clip no row of the song plays for that part and with no notes: a place for one that comes from another part */
+static int free_clip(int lane)
+{
+    int w, i;
+    for (w = 0; w < SLOTS; w++) {
+        if (clip_has_notes(w, lane)) continue;
+        for (i = 0; i < S.list.n && row_clip(song_row(i), lane) != w; i++) {}
+        if (i == S.list.n) return w;
+    }
+    return -1;
+}
+
+/* the dropped clip (row ra, part la) and the one where it lands (row rb, part lb) change places. In one part: the rows swap their clip
+ * numbers. Across parts: each goes into a free clip of the other's part, with its notes, sound, mix, LFOs and locks */
+static void song_drop(int ra, int la, int rb, int lb)
+{
+    songrow_t *a = song_row(ra), *b = song_row(rb);
+    const int ca = row_clip(a, la), cb = row_clip(b, lb);
+    if (la == lb) {
+        if (ra == rb || ca == cb) return;
+        undo_break();
+        undo_touch(U_SONG, 0, 0);
+        row_set_clip(a, la, cb);
+        row_set_clip(b, lb, ca);
+    } else {
+        const int e1 = free_clip(lb), e2 = free_clip(la);
+        if (e1 < 0 || e2 < 0) { toast("no empty clip to move it into"); return; }
+        {
+            const float *pa = S.kit[ca][lane_trk(la)][lane_snd(la)].p, *pb = S.kit[cb][lane_trk(lb)][lane_snd(lb)].p;
+            if ((lb >= TRK_PERC && lab_engine(pa) && lab_model(pa) == HORT_WTAB) || (la >= TRK_PERC && lab_engine(pb) && lab_model(pb) == HORT_WTAB)) {
+                toast("WAVE is not for drums");
+                return;
+            }
+        }
+        undo_break();
+        undo_touch(U_PATTERN, e1, 0);                  /* (the song last: the first undo puts the rows back, the clips it moved into stay unused) */
+        undo_touch(U_PATTERN, e2, 0);
+        undo_touch(U_SONG, 0, 0);
+        if (!track_copy_core(ca, la, e1, lb) || !track_copy_core(cb, lb, e2, la)) {
+            clip_clear(e1, lb);
+            clip_clear(e2, la);
+            toast("no room for more steps");
+            return;
+        }
+        {
+            const int ok1 = clip_lane_move(e1, lb, ca, la), ok2 = clip_lane_move(e2, la, cb, lb);
+            if (!ok1 || !ok2) toast("locks full");
+        }
+        kit_send_slot(e1);
+        kit_send_slot(e2);
+        row_set_clip(a, la, e2);
+        row_set_clip(b, lb, e1);
+    }
+    undo_break();
+    if (!Q.playing) song_load_row(U.sel_slot);
+    toastf("row %d %c and row %d %c changed places", ra + 1, "BSMKSHP"[la], rb + 1, "BSMKSHP"[lb]);
+    ui_mark_dirty();
+}
+
+/* CLIPS: the clip dropped (row ra, part la) and the one where it lands (row rb, part lb) change places, notes, sound, mix, LFOs and locks, through a
+ * free clip of the first part. The cursor follows the dropped clip */
+static int clip_move_cell(int drow, int to, int srow, int from)   /* 0: no room for its steps; -1: its locks did not all fit */
+{
+    if (!track_copy_core(srow, from, drow, to)) return 0;
+    return clip_lane_move(drow, to, srow, from) ? 1 : -1;
+}
+static void clips_drop(int ra, int la, int rb, int lb)
+{
+    int t, i, r1, r2, r3;
+    char lab[24];
+    clip_t keep;
+    {
+        const float *pa = S.kit[ra][lane_trk(la)][lane_snd(la)].p, *pb = S.kit[rb][lane_trk(lb)][lane_snd(lb)].p;
+        if ((lb >= TRK_PERC && lab_engine(pa) && lab_model(pa) == HORT_WTAB) || (la >= TRK_PERC && lab_engine(pb) && lab_model(pb) == HORT_WTAB)) {
+            toast("WAVE is not for drums");
+            return;
+        }
+    }
+    for (t = 0; t < SLOTS; t++) {                       /* the stand in: empty, in no row of the song, not one of the two rows (their undo copies are taken while it is in use) */
+        if (t == ra || t == rb || clip_has_notes(t, la)) continue;
+        for (i = 0; i < S.list.n && row_clip(song_row(i), la) != t; i++) {}
+        if (i == S.list.n) break;
+    }
+    if (t == SLOTS) { toast("no empty clip to swap through"); return; }
+    undo_break();
+    undo_touch(U_PATTERN, ra, 0);                       /* (a row's copy is kept once the row has changed: each is touched just before its change) */
+    clip_pack(&keep, t, la);                            /* (the stand in is put back as it was: no undo step of its own) */
+    r1 = clip_move_cell(t, la, ra, la);
+    r2 = r1 ? clip_move_cell(ra, la, rb, lb) : 0;
+    if (r2 && rb != ra) undo_touch(U_PATTERN, rb, 0);
+    r3 = r2 ? clip_move_cell(rb, lb, t, la) : 0;
+    clip_clear(t, la);
+    clip_unpack(&keep, la);
+    if (!r1 || !r2 || !r3) {                            /* nothing half done: back to how it was */
+        undo_break();
+        if (r2) (void)undo_undo(lab, sizeof lab);       /* (the first row had changed) */
+        toast("no room for more steps");
+        ui_mark_dirty();
+        return;
+    }
+    undo_break();
+    clip_follow(la, ra, lb, rb);                        /* (a clip that was playing keeps playing where it went) */
+    kit_send_slot(ra);
+    kit_send_slot(rb);
+    kit_send_slot(t);
+    if (r1 < 0 || r2 < 0 || r3 < 0) toast("locks full");
+    else toastf("%c%d and %c%d changed places", "BSMKSHP"[la], ra + 1, "BSMKSHP"[lb], rb + 1);
+    CL.cursor = (uint8_t)rb;
+    pick_focus(lb < TRK_PERC ? lb + 1 : LFO_DRUM + lb - TRK_PERC);
+    U.full_redraw = 1;
+    ui_mark_dirty();
+}
+
 static void copy_from_held(int b)
 {
-    const int to = key_lane(b);
+    const int to = key_lane_of(b);
     int o;
     if (U.page != PG_TRACK || to < 0 || (rec && Q.playing) || (prev.keys & (1u << BLACK_KEY[BK_MUTE]))) return;
     for (o = 0; o <= BK_S4; o++) {
-        const int from = key_lane(o);
+        const int from = key_lane_of(o);
         if (o == b || from < 0 || from == to || !((prev.keys >> BLACK_KEY[o]) & 1u)) continue;
         if (now_ms - lane_down_t[o] < COPY_HOLD_MS) continue;
         track_copy(from, to);
@@ -2135,11 +2341,11 @@ static void black_down(int b, int key)
 {
     U.bk_last = b;
     if (U.page == PG_PATTERN && b <= BK_S4) {          /* CLIPS: picked now, launched on release (held: copy, clear) */
-        const int to = key_lane(b);
+        const int to = key_lane_of(b);
         int o, copied = 0;
         lane_down_t[b] = now_ms;
         for (o = 0; o <= BK_S4 && to >= 0 && !copied; o++) {      /* another track's key held: its clip of the cursor row, copied to this track's */
-            const int from = key_lane(o);
+            const int from = key_lane_of(o);
             if (o == b || from < 0 || from == to || !((prev.keys >> BLACK_KEY[o]) & 1u) || now_ms - lane_down_t[o] < COPY_HOLD_MS) continue;
             if (prev.keys & (1u << BLACK_KEY[BK_MUTE])) break;
             track_copy_rows(CL.cursor, from, CL.cursor, to);
@@ -2151,13 +2357,25 @@ static void black_down(int b, int key)
         if (prev.keys & (1u << BLACK_KEY[BK_MUTE])) key_used[key] = 1;     /* (a mute: nothing to launch) */
         else {
             if (b != BK_P) pick_focus(b <= BK_P ? b + 1 : LFO_DRUM + b - BK_S1);   /* (D has no clip: not picked) */
+            if (key_lane_of(b) >= 0 && !drag_key) {         /* held: this part's clip of the cursor row is in the hand once a knob turns */
+                drag_key = (int8_t)(b + 1);
+                drag_lane = (int8_t)key_lane_of(b);
+                drag_row = drag_src = (int8_t)CL.cursor;
+                drag_moved = 0;
+                drag_t = now_ms;
+            }
             U.full_redraw = 1;
             return;
         }
     }
     if (U.page == PG_SONG && (b <= BK_S4 || b == BK_MUTE)) {   /* mutes, kept with the row (no X needed) */
         key_used[key] = 1;
-        if (b != BK_MUTE) song_mute_key(b);
+        if (b != BK_MUTE && key_lane_of(b) >= 0 && !drag_key) {    /* held: this part's clip is in the hand (a tap: the mute, on release) */
+            drag_key = (int8_t)(b + 1);
+            drag_lane = (int8_t)key_lane_of(b);
+            drag_row = (int8_t)U.sel_slot;
+            drag_moved = 0;
+        } else if (b != BK_MUTE && !drag_key) song_mute_key(b);
         return;
     }
     if (b <= BK_S4 && (ui_on_lfo() || IS_SEL_PAGE(U.page))) {
@@ -2174,7 +2392,6 @@ static void black_down(int b, int key)
             return;
         }
     }
-    if (b == BK_MUTE && U.page == PG_PATTERN) { U.hold_kind = 3; U.hold_from = now_ms; }
     if (b <= BK_S4) lane_down_t[b] = now_ms;
     if (b <= BK_P) { track_pad(b, 1); copy_from_held(b); }
     else if (b <= BK_S4) {
@@ -2219,6 +2436,23 @@ static void clips_key_tap(int b)
 }
 static void black_up(int b, int key, uint32_t held)
 {
+    if (drag_key == b + 1) {                             /* SONG: the clip in the hand is let go (or it was a tap: the mute) */
+        const int moved = drag_moved, lane = key_lane_of(b), tr = drag_row, tl = drag_lane;
+        drag_key = 0;
+        drag_moved = 0;
+        U.full_redraw = 1;
+        if (U.page == PG_SONG) {
+            if (!moved) song_mute_key(b);
+            else if (tr != U.sel_slot || tl != lane) song_drop(U.sel_slot, lane, tr, tl);
+            return;
+        }
+        if (U.page == PG_PATTERN && moved) {
+            key_used[key] = 1;
+            if (tr != drag_src || tl != lane) clips_drop(drag_src, lane, tr, tl);
+            return;
+        }
+        if (U.page != PG_PATTERN) return;                /* (CLIPS, no knob turned: the key does what it did) */
+    }
     if (b <= BK_P && pad_held_ch == b + 1) { seq_release(b, pad_held_snd); pad_held_ch = 0; }   /* the previewed note lets go */
     if (U.page == PG_PATTERN && b <= BK_S4) {
         if (!key_used[key] && b != BK_P && held < TAP_MS) clips_key_tap(b);   /* (held: only picked. D has no clip) */
@@ -2246,10 +2480,6 @@ static void black_up(int b, int key, uint32_t held)
         pick_focus(lfo_pick);
         U.full_redraw = 1;
         return;
-    }
-    if (b == BK_MUTE && U.hold_kind == 3) {      /* CLIPS: let go early; past a tap it was a hold, not a mute */
-        U.hold_kind = 0;
-        if (held >= TAP_MS) return;
     }
     if (b == BK_MUTE && !key_used[key] && U.page == PG_PATTERN) {
         const int l = cur_lane();
@@ -2638,6 +2868,7 @@ static void button_up(int b, uint32_t held)
     if (b == B_ENV && IS_ENV_PAGE(U.page) && !btn_used[B_ENV]) go_page(U.page == PG_ENV2 ? PG_FILTER : U.page + 1);
     if (b == B_EDIT && U.page == PG_SYNTH && !btn_used[B_EDIT]) { U.sub = (U.sub + 1) % lab_ncols(Q.cur, snd_cur()); U.full_redraw = 1; }
     if ((b == B_OCTDN || b == B_OCTUP) && !btn_used[b] && U.page == PG_SONG) go_page(PG_PATTERN);   /* as SEQ there */
+    else if ((b == B_OCTDN || b == B_OCTUP) && !btn_used[b] && U.page == PG_PATTERN) song_capture();   /* CLIPS: the clips playing as a song row */
     else if ((b == B_OCTDN || b == B_OCTUP) && !btn_used[b] && ui_keys()) keys_octave(b == B_OCTUP ? 1 : -1);
     else if ((b == B_OCTDN || b == B_OCTUP) && !btn_used[b] && U.page == PG_TRACK) length_double(b == B_OCTUP);
     else if ((b == B_OCTDN || b == B_OCTUP) && !btn_used[b] && trk_len(&TRK(cur_lane())) > STEPS) {
@@ -2681,22 +2912,39 @@ static void saves_run(void)
         }
         return;
     }
-    if (!Q.playing && idle && (U.save_slot || U.bg)) {     /* an erase silences ~20 ms: once nothing was played for 2 s */
-        if (U.save_slot || U.bg == BG_LIBRARY) lib_save_flush();
-        else if (U.bg == BG_USER) plat_save_user();
+    if (!Q.playing && idle && U.bg && U.bg != BG_LIBRARY) {     /* an erase silences ~20 ms: once nothing was played for 2 s */
+        if (U.bg == BG_USER) plat_save_user();
         else { U.dirty = 0; plat_save_slot(0); }           /* (drops the background one) */
         U.bg = BG_NONE;
     } else if (U.bg) {
-        for (k = 0, r = 1; r > 0 && k < (U.bg == BG_LIBRARY ? 4 : 1); k++) r = store_bg_step();   /* asked for: sooner */
+        if (U.bg == BG_LIBRARY && !Q.playing && now_ms - U.bg_try_at > 4000u) { lib_save_flush(); return; }   /* (stalled: the ordinary way) */
+        for (k = 0, r = 1; r > 0 && k < (U.bg == BG_LIBRARY ? (Q.playing ? 4 : 8) : 1); k++) r = Q.playing ? store_bg_step() : store_bg_step_now();   /* asked for: sooner */
+        if (r > 0 && U.bg == BG_LIBRARY && now_ms - U.save_msg_at >= 300u) {     /* how far it is: the message stays up and moves */
+            const int pc = store_bg_progress();
+            if (pc != U.save_pc) { U.save_pc = (int8_t)pc; U.save_pc_at = now_ms; }
+            U.save_msg_at = now_ms;
+            if (Q.playing && now_ms - U.save_pc_at > 3000u) {                   /* no write has got through for 3 s (a write takes 2.3 ms here: no room in a 2.9 ms gap) */
+                U.save_pc_at = 0;
+                if (!seq_following()) {                                         /* a break at the bar line, the whole save at once (a few ms) */
+                    U.save_slot = U.bg_slot;
+                    U.bg = BG_NONE;
+                    Q.brk = BRK_ASKED;
+                    toast_for("saving at the bar line...", 2500u);
+                } else toast_for("saves when you stop", 2500u);
+            } else if (U.save_pc_at) toastf("saving %02d... %d%%", U.bg_slot, pc);
+        }
         if (r > 0) return;
         if (U.bg == BG_AUTO && r < 0) U.dirty = 1;
         if (U.bg == BG_LIBRARY && r < 0 && !U.save_slot) U.save_slot = U.bg_slot;   /* cancelled: again */
         k = U.bg;
         U.bg = BG_NONE;                                    /* (a failed settings save stays due) */
         if (k == BG_LIBRARY && !r) lib_saved(U.bg_slot - 1);
+    } else if (U.save_slot && !Q.playing) {                  /* stopped: start it now; no erased room: one sector erased a frame (the screen goes on between) */
+        if (store_bg_start(U.save_slot) == 0) { U.bg = BG_LIBRARY; U.bg_slot = U.save_slot; U.save_slot = 0; U.dirty = 0; U.bg_try_at = now_ms; U.save_pc = -1; U.save_pc_at = now_ms; }
+        else if (!store_prep_step()) lib_save_flush();       /* (nothing left to erase: the whole save at once) */
     } else if (U.save_slot && Q.playing && now_ms - U.bg_try_at >= 100u) {
         U.bg_try_at = now_ms;
-        if (store_bg_start(U.save_slot) == 0) { U.bg = BG_LIBRARY; U.bg_slot = U.save_slot; U.save_slot = 0; U.dirty = 0; }
+        if (store_bg_start(U.save_slot) == 0) { U.bg = BG_LIBRARY; U.bg_slot = U.save_slot; U.save_slot = 0; U.dirty = 0; U.save_pc = -1; U.save_pc_at = now_ms; }
         else if (!seq_following()) Q.brk = BRK_ASKED;      /* no erased room: a break at the bar line */
         else if (!U.save_told) { U.save_told = 1; toast("saves at stop"); }
     } else if (store_user_due() && (Q.playing || idle) && now_ms - U.user_try_at >= 500u) {
@@ -2935,14 +3183,13 @@ void ui_frame(const pl_input_t *real)
                 if (U.hold_kind != 2 || U.hold_arg != i) { U.hold_kind = 2; U.hold_arg = i; U.hold_from = key_at[k]; }
             }
         }
-    if (U.hold_kind == 3 && key_used[BLACK_KEY[BK_MUTE]]) U.hold_kind = 0;   /* (MUTE + a part: a mute, no clear) */
     if (U.hold_kind) {
         uint32_t need = U.hold_kind == 2 ? 700u : HOLD_MS;
         U.hold_frac = pl_u2f(now_ms - U.hold_from) / pl_u2f(need);
         if (U.hold_frac >= 1.0f) {
             int kind = U.hold_kind;
             U.hold_kind = 0;
-            if (kind != 2) { key_used[BLACK_KEY[kind == 1 ? BK_CLEAR : BK_MUTE]] = 1; clear_action(kind == 3); }
+            if (kind != 2) { key_used[BLACK_KEY[BK_CLEAR]] = 1; clear_action(); }
             else { key_used[WHITE_KEY[U.hold_arg]] = 1; U.lib_sel = U.hold_arg; lib_load(U.hold_arg); }
         }
     }
@@ -3042,7 +3289,8 @@ rest:
     undo_tick();
 
     saves_run();
-    if (U.toast_on && now_ms - U.toast_at > 1400u) { U.toast_on = 0; U.full_redraw = 1; }
+    if (U.toast_new) { if (U.toast_new == 1) U.toast_new = 2; else { U.toast_new = 0; U.toast_at = now_ms; } }
+    if (U.toast_on && now_ms - U.toast_at > U.toast_len) { U.toast_on = 0; U.full_redraw = 1; }
     for (i = 0; i < STEPS; i++) {
         if (U.pop[i] < 99) U.pop[i]++;
         if (U.ghost[i] < 99) U.ghost[i]++;

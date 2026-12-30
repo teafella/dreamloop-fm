@@ -22,6 +22,8 @@ int parts_held(void);                    /* a number key held (a part of D), -1 
 extern const char *const NOTE_NAMES[12];
 void ui_step_note(int s, int pit, char *buf, int cap);   /* a step's (s -1: the next note's) pitch as shown */
 void ui_shown_sound(sound_t *v, int *len);   /* FILTER, ADSR: the sound (a held step's locks on it), its length */
+int ui_clip_drag(int *row, int *lane, int *src_row, int *src_lane);   /* CLIPS: a clip is carried (a part key held, a knob turned): 1, with where it would land and where it was */
+int ui_song_drag(int *row, int *lane, int *from_lane);   /* SONG: a clip is carried (a part key held, a knob turned): 1, with where it would land and its part */
 int ui_on_lfo(void);                     /* LFO 1, 2 or the matrix (B S M D pick the same way) */
 int ui_mtx_slot(void);                   /* the matrix page: the slot its knobs set, 0..NMTX-1 */
 int ui_lock_slot(int k, char *label, char *value, float *frac, int *bipolar, int *locked);   /* a held step's knob k (0: no such view) */
@@ -54,7 +56,11 @@ typedef struct {
     int overlay;
     uint32_t overlay_until;
     char toast[40];
-    uint32_t toast_at;
+    uint32_t toast_at, save_msg_at;
+    uint16_t toast_len;                  /* ms it stays up */
+    int8_t save_pc;                      /* the background save's progress last seen, and when it last moved */
+    uint32_t save_pc_at;
+    uint8_t toast_new;                   /* a toast set in a frame that took long (a save) starts its time two frames on */
     int toast_on;
     char ask_title[24], ask_a[32], ask_b[32];
     int ask_kind, ask_arg;
@@ -130,7 +136,9 @@ int store_bg_start(int slot);            /* a save while playing (0 autosave, 1.
 int store_bg_user(void);                 /* settings and user sounds while playing: 0 started, 1 not now, 2 no change */
 int store_user_due(void);                /* they changed while playing and are not written yet */
 int store_bg_step(void);                 /* 32 bytes: 1 running, 0 done, <0 failed */
+int store_bg_step_now(void);            /* the same stopped (no gaps to wait for) */
 int store_bg_busy(void);
+int store_bg_progress(void);            /* the background save on its way: 0..99 % */
 int store_prep_step(void);               /* stopped and idle: erase one sector ahead; 1 did */
 int plat_load_slot(int slot);            /* read it back into S; 0 ok */
 int store_autosave_is(int slot);         /* the autosave = library slot n (index only), 0 ok */

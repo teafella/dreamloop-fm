@@ -698,7 +698,10 @@ static void page_slots(kslot_t *k, char *cap, int capn, const char **hint)
         break;
     }
     case PG_PATTERN:
-        slot_label(&k[0], "Tempo"); g_itoa(S.bpm, k[0].value); k[0].frac = (S.bpm - 40) / 200.0f;
+        {   /* when a launched clip comes in */
+            static const char *const qn[7] = {"INSTANT", "BEAT", "1/2 BAR", "1 BAR", "2 BARS", "4 BARS", "CLIP END"};
+            slot_label(&k[0], "Launch"); kval(&k[0], qn[SET.quant < 7 ? SET.quant : 6]); k[0].frac = SET.quant / 6.0f;
+        }
         slot_label(&k[1], "Copy clip"); kfmt(&k[1], "%c%d", "BSMKSHP"[cur_lane()], CL.cursor + 1);
         slot_label(&k[2], "Track"); kval(&k[2], lane_name(cur_lane()));
         slot_label(&k[3], "Row"); g_itoa(CL.cursor + 1, k[3].value);
@@ -776,8 +779,8 @@ static void page_slots(kslot_t *k, char *cap, int capn, const char **hint)
         }
         if (tracks_held() >= 0) {      /* a track key held: KNOB 4 the notes in channel */
             slot_label(&k[3], "Notes in");
-            if (SET.notes_ch) kfmt(&k[3], "CH %d", SET.notes_ch); else kval(&k[3], "OFF");
-            k[3].frac = SET.notes_ch / 16.0f;
+            kval(&k[3], SET.notes_ch ? "ON" : "OFF");
+            k[3].frac = SET.notes_ch ? 1.0f : 0.0f;
             pl_strncpy(cap, "Pads: MIDI IN jack or USB", (size_t)capn);
         }
         break;
@@ -968,7 +971,7 @@ static void draw_overlay(void)
         g_fill_paper(x + 10, y + 56, w - 20, 1);
         g_text(U.ask_b, x + 10, y + 61, C_PAPER);
     }
-    if ((U.hold_kind == 1 && !(U.page == PG_SONG && U.hold_frac < 0.35f)) || (U.hold_kind == 3 && U.hold_frac >= 0.35f)) {   /* CLEAR held: a bar fills, then it clears
+    if (U.hold_kind == 1 && !(U.page == PG_SONG && U.hold_frac < 0.35f)) {   /* CLEAR held: a bar fills, then it clears
                                                         * (SONG: a tap adds a row, no bar for it) */
         int w = (int)(200 * pl_clampf(U.hold_frac, 0, 1));
         card(20, 96, 200, 34);
@@ -1666,10 +1669,15 @@ static void draw_song(void)
 {
     static int top;
     const int n = S.list.n, sel = U.sel_slot, play = song_row_playing();
-    int v, l;
+    int v, l, to_row = -1, to_lane = 0, from_lane = 0;
+    const int carry = ui_song_drag(&to_row, &to_lane, &from_lane);   /* a clip carried: the view follows it */
     char b[12];
     if (sel < top) top = sel;
     if (sel >= top + SG_N) top = sel - SG_N + 1;
+    if (carry) {
+        if (to_row < top) top = to_row;
+        if (to_row >= top + SG_N) top = to_row - SG_N + 1;
+    }
     top = pl_clampi(top, 0, n > SG_N ? n - SG_N : 0);
     for (v = 0; v < SG_N && top + v < n; v++) {
         const int at = top + v, y = GY + 3 + v * SG_H, fg = at == sel ? C_PAPER : C_INK;
@@ -1689,6 +1697,11 @@ static void draw_song(void)
             g_fmt(b, sizeof b, "%c%d", "BSMKSHP"[l], row_clip(r, l) + 1);
             g_caps_c(b, x + SG_B / 2, y + 7, 2, in);
             if (at == sel && l == CL.part) g_fill(x + 4, y + 19, SG_B - 8, 3, in);
+            if (carry && at == sel && l == from_lane) g_frame(x + 1, y + 1, SG_B - 2, SG_B - 2, 1, in);   /* (where it was picked up: an inner frame) */
+            if (carry && at == to_row && l == to_lane) {                                                  /* (where it will land: both) */
+                g_frame(x - 2, y - 2, SG_B + 4, SG_B + 4, 2, at == sel ? C_PAPER : C_INK);
+                g_frame(x + 1, y + 1, SG_B - 2, SG_B - 2, 1, in);
+            }
         }
     }
     if (n > SG_N) {                                    /* where the seven shown sit in the list */
@@ -1704,10 +1717,20 @@ static void draw_song(void)
 #define SR_H 22
 #define CC_X(l) (25 + (l) * 29 + ((l) >= TRK_PERC ? 4 : 0))
 #define CC_W 27
+/* 0..3 and back, smooth, a breath of about 1.1 s as the keys' lights have */
+static int breath3(void)
+{
+    const uint32_t ph = now_ms % 1130u;
+    const float t = ph < 565u ? (float)ph / 565.0f : (float)(1130u - ph) / 565.0f;
+    return (int)(t * t * (3.0f - 2.0f * t) * 3.0f + 0.5f);
+}
+
 static void draw_clips(void)
 {
     static int top;
-    const int cur = CL.cursor;
+    int to_row = 0, to_lane = 0, from_row = 0, from_lane = 0;
+    const int carry = ui_clip_drag(&to_row, &to_lane, &from_row, &from_lane);   /* a clip carried: the view follows it */
+    const int cur = carry ? to_row : CL.cursor;
     int v, l;
     char b[8];
     if (cur < top) top = cur;
@@ -1726,11 +1749,30 @@ static void draw_clips(void)
                 const int len = trk_len(&TRK(l)), at = Q.playing && CH[l].shown >= 0 ? CH[l].shown % len + 1 : len;
                 g_fill_paper(x + 2, y + SR_H - 6, pl_maxi(3, (CC_W - 4) * at / len), 3);
             }
-            if (CL.next[l] == row && (frame / 10) % 2 == 0) g_frame(x - 1, y, CC_W + 2, SR_H - 1, 2, C_INK);
+            if (CL.next[l] == row) {                         /* waiting to come in: a frame breathing in and out, as the key's light does */
+                const int b = breath3();
+                g_frame(x + b, y + 1 + b, CC_W - 2 * b, SR_H - 3 - 2 * b, 1, full ? C_PAPER : C_INK);
+            }
             g_notch(x, y + 1, CC_W, 5, full ? -1 : C_INK);   /* the top-right corner cut, as the step squares' */
+            if (carry && row == from_row && l == from_lane) {                              /* (picked up: an empty socket) */
+                g_fill_paper(x, y + 1, CC_W, SR_H - 3);
+                g_rect(x, y + 1, CC_W, SR_H - 3, C_INK);
+                g_dither(x + 3, y + 4, CC_W - 6, SR_H - 9);
+            }
+            if (carry && row == to_row && l == to_lane) g_frame(x - 2, y - 1, CC_W + 4, SR_H + 1, 2, C_INK);   /* (where it will land) */
         }
     }
-    g_frame(CC_X(cur_lane()) - 2, GY, CC_W + 4, SR_N * SR_H + 4, 2, C_INK);   /* the picked part's column */
+    if (carry && to_row >= top && to_row < top + SR_N) {                                  /* the clip in the hand: lifted out of its socket, a shadow under it */
+        const int x = CC_X(to_lane), y = GY + 2 + (to_row - top) * SR_H, full = clip_has_notes(from_row, from_lane);
+        g_fmt(b, sizeof b, "%c%d", "BSMKSHP"[from_lane], from_row + 1);
+        g_fill_ink(x + 2, y + 4, CC_W, SR_H - 3);
+        g_fill_paper(x - 3, y - 2, CC_W + 2, SR_H - 1);
+        if (full) g_fill_ink(x - 2, y - 1, CC_W, SR_H - 3);
+        else g_rect(x - 2, y - 1, CC_W, SR_H - 3, C_INK);
+        g_caps_c(b, x - 2 + CC_W / 2 + 1, y + 2, 2, full ? C_PAPER : C_INK);
+        g_notch(x - 2, y - 1, CC_W, 5, full ? -1 : C_INK);
+    }
+    g_frame(CC_X(carry ? to_lane : cur_lane()) - 2, GY, CC_W + 4, SR_N * SR_H + 4, 2, C_INK);   /* the picked part's column (a carried clip: where it would land) */
     g_fill_ink(237, GY + 2, 1, SR_N * SR_H);        /* where the eight shown sit among the sixteen */
     g_fill_ink(235, GY + 2 + top * SR_H / 2, 5, SR_N * SR_H / 2);
 }
@@ -2676,7 +2718,7 @@ static void draw_band_content(int kind, int y)
                 g_text(b, BAND_X, y + 2, C_INK);
                 if (tracks_held() >= 0) pl_strncpy(b, "KNOB 4: notes in channel", sizeof b);
                 else if (!notes_last[2]) pl_strncpy(b, "by Sleepy Circuits", sizeof b);
-                else if (SET.notes_ch) g_fmt(b, sizeof b, "Notes in: ch %d, hold B: set", SET.notes_ch);
+                else if (SET.notes_ch) pl_strncpy(b, "Notes in: ch 1-8, hold B: set", sizeof b);
                 else pl_strncpy(b, "hold B S M D: notes in", sizeof b);
                 g_text(b, BAND_X, y + 18, C_INK);
             }

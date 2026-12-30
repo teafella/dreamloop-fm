@@ -1180,6 +1180,62 @@ void clip_unpack(const clip_t *c, int lane)
     (void)clip_put(c, c->row, lane);
     S.kown[c->row] = c->kown;
 }
+/* lane sl's clip of row src as lane dl's of row dst, but for its notes (the caller copies those: a drum's steps name its sound):
+ * the sound, shape, mix, LFOs, matrix and locks go along. 0: no room for its locks */
+int clip_lane_move(int dst, int dl, int src, int sl)
+{
+    clip_t c;
+    track_t keep;
+    int i, ok;
+    seq_enter_slot(dst, src);
+    clip_pack(&c, src, sl);
+    for (i = 0; i < NLOCK; i++) {                         /* (the locks' places carry the lane) */
+        const int at = c.lk[i].at | ((c.lkhi[i >> 2] >> ((i & 3) * 2)) & 3) << 8;
+        int to;
+        if (!at || (at - 1) / MAXSTEPS != sl) continue;
+        to = at + (dl - sl) * MAXSTEPS;
+        c.lk[i].at = (uint8_t)(to & 255);
+        c.lkhi[i >> 2] = (uint8_t)((c.lkhi[i >> 2] & ~(3 << ((i & 3) * 2))) | ((to >> 8) & 3) << ((i & 3) * 2));
+    }
+    keep = S.pat[dst].t[dl];
+    ok = clip_put(&c, dst, dl);
+    S.pat[dst].t[dl] = keep;
+    return ok;
+}
+static void lane_mute(int l, int on);
+/* the clips at (row ra, lane la) and (row rb, lane lb) have changed places: a part that was playing one carries on with it where it went, from the
+ * step it was at, and one waiting to come in waits with it. A part left with the other's clip, which was not playing, goes quiet (a stopped part) */
+void clip_follow(int la, int ra, int lb, int rb)
+{
+    int pa, pb, qa, qb, na, nb;
+    if (la == lb) {
+        if (CL.row[la] == ra) CL.row[la] = (uint8_t)rb; else if (CL.row[la] == rb) CL.row[la] = (uint8_t)ra;
+        if (CL.next[la] == ra) CL.next[la] = (int8_t)rb; else if (CL.next[la] == rb) CL.next[la] = (int8_t)ra;
+        return;
+    }
+    pa = CL.row[la] == ra; pb = CL.row[lb] == rb;
+    qa = CL.next[la] == ra; qb = CL.next[lb] == rb;
+    na = qb ? ra : qa ? -1 : CL.next[la];
+    nb = qa ? rb : qb ? -1 : CL.next[lb];
+    {
+        const int pos_a = CH[la].pos, loop_a = CH[la].loop, ma = lane_muted(la), pos_b = CH[lb].pos, loop_b = CH[lb].loop, mb = lane_muted(lb);
+        const uint32_t st_a = CL.start[la], st_b = CL.start[lb];
+        if (pa) {
+            CL.row[lb] = (uint8_t)rb; CL.start[lb] = st_a; CH[lb].loop = loop_a;
+            CH[lb].pos = pos_a < 0 ? pos_a : pos_a % pl_maxi(trk_len(&S.pat[rb].t[lb]), 1);
+            lane_mute(lb, ma);
+        }
+        if (pb) {
+            CL.row[la] = (uint8_t)ra; CL.start[la] = st_b; CH[la].loop = loop_b;
+            CH[la].pos = pos_b < 0 ? pos_b : pos_b % pl_maxi(trk_len(&S.pat[ra].t[la]), 1);
+            lane_mute(la, mb);
+        }
+        if (pa && !pb && !ma) lane_mute(la, 1);          /* (its clip left: the part is quiet, like a stopped one) */
+        if (pb && !pa && !mb) lane_mute(lb, 1);
+    }
+    CL.next[la] = (int8_t)na;
+    CL.next[lb] = (int8_t)nb;
+}
 int clip_copy(int dst, int src, int lane)
 {
     clip_t c;
@@ -1452,6 +1508,18 @@ static int row_done(void)
         if (!lane_muted(l) && (lane_muted(m) || trk_bars(&TRK(l)) > trk_bars(&TRK(m)))) m = l;
     return lane_done(m);
 }
+/* does a launched clip come in at this tick? SET.quant: at once, on the beat, the half bar, bar, two bars, four bars
+ * (counted from the start of play), or (6) where the clip has played out, on a bar line */
+static int lane_ok(int l)
+{
+    static const uint8_t ql[6] = {1, 4, 8, 16, 32, 64};
+    return SET.quant < 6 ? Q.tick_count % ql[SET.quant] == 0 : lane_done(l);
+}
+static int row_ok(void)
+{
+    static const uint8_t ql[6] = {1, 4, 8, 16, 32, 64};
+    return SET.quant < 6 ? Q.tick_count % ql[SET.quant] == 0 : row_done();
+}
 static void row_change(void)
 {
     int l;
@@ -1608,16 +1676,23 @@ static void tick(uint32_t t)
         } else {
             for (i = 0; i < NLANE; i++)                   /* a part stopped: at its own clip's end */
                 if ((CL.stop >> i) & 1 && lane_done(i)) { lane_mute(i, 1); CL.stop &= (uint8_t)~(1 << i); }
-            if (Q.queued >= 0) {
-                if (row_done()) row_change();
-            } else {
-                for (i = 0; i < NLANE; i++)               /* a part launched on its own: likewise */
-                    if (CL.next[i] >= 0 && lane_done(i)) lane_go(i);
-            }
         }
         if (clips_key() != before) {
             Q.slot_pop = 0;
             mix_send();                    /* their mixes, from the first step */
+        }
+    }
+    if (!S.song_on) {                              /* launched clips come in (on the bar line, or on SET.quant's grid) */
+        const uint32_t before = clips_key();
+        if (Q.queued >= 0) {
+            if (row_ok()) row_change();
+        } else {
+            for (i = 0; i < NLANE; i++)               /* a part launched on its own: likewise */
+                if (CL.next[i] >= 0 && lane_ok(i)) lane_go(i);
+        }
+        if (clips_key() != before) {
+            Q.slot_pop = 0;
+            mix_send();
         }
     }
 
@@ -1854,7 +1929,7 @@ int seq_live_pad(int ch)
     }
     if (Q.tick_count % (uint32_t)div == 0 &&          /* (not where another clip takes over) */
         !(S.song_on ? !(Q.tick_count % STEPS) && (Q.tick_count - Q.pat_tick) / STEPS % (uint32_t)clips_bars() == 0
-                    : CL.next[lane] >= 0 && (Q.queued >= 0 ? row_done() : lane_done(lane)))) {
+                    : CL.next[lane] >= 0 && (Q.queued >= 0 ? row_ok() : lane_ok(lane)))) {
         int32_t d = (int32_t)(Q.next_sample + seq_swing_of(Q.tick_count) - now);
         if (d < 0) d = -d;
         if (d < best_d) future = 1;               /* the next step, not scheduled yet */
@@ -1895,7 +1970,7 @@ void seq_schedule(uint32_t extra)
     if (!mix_sent || mix_key != clips_key()) mix_send();   /* other clips were picked or a song loaded */
     if (!Q.playing) return;
     now = eng_now();
-    if ((int32_t)(Q.next_sample - (now - pl_f2u(eng_sr() * 0.2f))) < 0) {   /* after a long stall */
+    if ((int32_t)(Q.next_sample - (now - pl_f2u(eng_sr() * 10.0f))) < 0) {   /* after a very long stall (up to that the steps are caught up, on the beat: their stale notes are dropped) */
         Q.next_sample = now;
         Q.frac = 0.0f;
     }

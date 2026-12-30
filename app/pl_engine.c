@@ -24,7 +24,9 @@ uint32_t plat_ticks(void);             /* a free-running clock (the platform's),
 #define QSIZE 128
 #define PEND 64
 #define VOICE_OFF 0.0006f            /* -64 dB: a voice part is finished */
-#define FADE_S 0.003f                /* retrigger fade of the old tail */
+#ifndef FADE_S
+#define FADE_S 0.0015f               /* retrigger fade of the old tail (LXR and the other voices that keep one: it renders as long as it fades) */
+#endif
 
 /* ------------------------------------------------------------ patches */
 
@@ -171,6 +173,7 @@ int eng_push(const eng_event_t *e)
 }
 
 uint32_t eng_now(void) { return g_clock; }
+void eng_skip(uint32_t n) { g_clock += n; }          /* audio the hardware played without a render (a late one): the time passed all the same */
 float eng_sr(void) { return SR; }
 
 /* ------------------------------------------------------------ voice */
@@ -489,8 +492,11 @@ static void engine_trigger(voice_t *v, const patch_t *p, const eng_event_t *e);
 static void lxr_voice_trigger(voice_t *v, const patch_t *p, const eng_event_t *e);
 static void e2_start(voice_t *v, const patch_t *p, const eng_event_t *e);
 static int voice_slot(const voice_t *v) { return v >= tails && v < tails + ENG_NCH ? ENG_NCH + (int)(v - tails) : (int)(v - voices); }
+volatile uint32_t eng_prof_trig;
+volatile uint32_t eng_prof_fire, eng_prof_tail[2];   /* ticks spent starting notes / rendering fading tails (the load log) */                /* note-ons so far: the platform's per-block load log reads it */
 static void voice_trigger(voice_t *v, voice_t *tail, const patch_t *p, const eng_event_t *e)
 {
+    eng_prof_trig++;
     float pr = pl_exp2f(e->pitch * (1.0f / 12.0f));
     float dm = e->decmul < 0.05f ? 0.05f : e->decmul;
     float mr = e->modrate < 0.05f ? 0.05f : e->modrate;
@@ -1230,6 +1236,10 @@ static void voice_render(voice_t *v, float *L, float *R, float *vtmp, int n)
 {
     float gl = v->gl, gr = v->gr;
     int i;
+    if (v->fadestep > 0.0f) {                      /* a tail fades out within FADE_S: only those samples are made (the rest were x 0) */
+        const int need = (int)(v->fade / v->fadestep) + 1;
+        if (need < n && v->wave != PL_LXR) n = need;   /* (an LXR tail's last samples came out a little different when cut short: it keeps its length) */
+    }
     if (v->e2dest) e2_run(v, n);
     if (v->gon || (v->e2dest == E2_PITCH && v->wave != PL_SYNTH)) slide_core(v, vtmp, n);
     else voice_core(v, vtmp, n);
@@ -2110,6 +2120,7 @@ int eng_core2(uint32_t *jobs)
 void eng_set_worker(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void)) { wk_run = run; wk_wait = wait; }
 
 static uint32_t vt[ENG_NCH];                       /* what each track's voices took, in ticks a block */
+uint32_t eng_lane_ticks(int c) { return c >= 0 && c < ENG_NCH ? vt[c] : 0; }   /* (the load log) */
 static void render_tracks(uint32_t mask, int m, int core)
 {
     int c, j;
@@ -2118,7 +2129,7 @@ static void render_tracks(uint32_t mask, int m, int core)
         if (!(mask & (1u << c))) continue;
         t = plat_ticks();
         for (j = 0; j < m; j++) trk_l[c][j] = trk_r[c][j] = 0.0f;
-        if (tails[c].active) voice_render(&tails[c], trk_l[c], trk_r[c], vscratch[core], m);
+        if (tails[c].active) { const uint32_t t1 = plat_ticks(); voice_render(&tails[c], trk_l[c], trk_r[c], vscratch[core], m); eng_prof_tail[core & 1] += plat_ticks() - t1; }
         if (voices[c].active) voice_render(&voices[c], trk_l[c], trk_r[c], vscratch[core], m);
         if (m >= BLK / 4) {                          /* (a shorter slice, between two events, says too little) */
             const uint32_t took = (plat_ticks() - t) * BLK / (uint32_t)m;
@@ -2378,6 +2389,8 @@ static float rv_bus[BLK];
 
 #include "pl_mfx.c"                           /* DIST, CHORUS and PHASER on the master (InfeKt-FM1) */
 
+#define START_MAX 3                                /* notes started in one buffer (one audio interrupt), when more than that are due */
+static int fired, due_notes, drums_due;            /* this buffer's: started / due in it / of them drums */
 static void render_block(float *outl, float *outr, int n)
 {
     float *L = kl, *R = kr;
@@ -2417,8 +2430,17 @@ static void render_block(float *outl, float *outr, int n)
         for (i = 0; i < n_pend;) {
             int32_t dt = (int32_t)(pend[i].time - (g_clock + (uint32_t)pos));
             if (dt <= 0) {
+                if (dt < -5000 && pend[i].kind == 0) { pend[i] = pend[--n_pend]; continue; }   /* (a note 0.11 s late, after a stall: dropped, the beat goes on) */
                 if (pend[i].kind == 2) clk_at = pos;
-                else { eng_event_t ev; ev_unpack(&ev, &pend[i]); fire_event(&ev); }
+                else {
+                    /* Starting a note is the dearest thing a block does (on the FM-1 about 90 us each, and the old
+                     * note's fading tail renders beside the new one). With more than START_MAX due in one block the
+                     * rest wait for the next (a few ms), drums first: a step where every part plays no longer overruns */
+                    const int note = pend[i].kind == 0, drum = pend[i].ch >= ENG_NTRK - 1;
+                    if (note && due_notes > START_MAX && (fired >= START_MAX || (!drum && fired + drums_due >= START_MAX))) { i++; continue; }
+                    { eng_event_t ev; const uint32_t t0 = plat_ticks(); ev_unpack(&ev, &pend[i]); fire_event(&ev); eng_prof_fire += plat_ticks() - t0; }
+                    if (note) { fired++; if (drum) drums_due--; }
+                }
                 pend[i] = pend[--n_pend];
             } else {
                 if (dt < next - pos) next = pos + dt;
@@ -2999,6 +3021,15 @@ void eng_render(float *left, float *right, int n)
         pend[n_pend++] = queue[q_read];
         PL_BARRIER();
         q_read = (q_read + 1u) & (QSIZE - 1u);
+    }
+    fired = due_notes = drums_due = 0;
+    {   /* the notes due in this buffer (one whose time is past counts too) */
+        int i;
+        for (i = 0; i < n_pend; i++)
+            if (pend[i].kind == 0 && (int32_t)(pend[i].time - g_clock) < n) {
+                due_notes++;
+                if (pend[i].ch >= ENG_NTRK - 1) drums_due++;
+            }
     }
     while (done < n) {
         int k = n - done;

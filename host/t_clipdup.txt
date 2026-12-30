@@ -1,0 +1,20 @@
+# CLIPS: KNOB 2 twice copies the picked clip one row down (over what is there); the copy does not start
+wait 4600
+clipnote 0 0 0
+clipnote 0 0 4
+tap SEQ
+wait 300
+tap PLAY
+wait 1000
+turn K2 1
+wait 100
+turn K2 1
+wait 1500
+clips
+clipsteps 1 0
+echo == the cursor is on 2: copy again goes to 3; then back on 2, a copy over the filled 3 asks first
+turn K2 1
+wait 100
+turn K2 1
+wait 300
+clipsteps 2 0

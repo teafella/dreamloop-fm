@@ -186,13 +186,16 @@ void block(channel_t &c, int n)          /* the next BLK samples into buf */
     p.morph = clip01(c.morph + M_(4));
     p.accent = c.accent;
     if (c.model == 10) static_cast<ParticleEngine *>(c.e)->diffuse_ = owner_ == n;
-    c.e->Render(p, out, aux, BLK, &enveloped);
+    /* the 2 op FM engine renders its sub only when the AUX mix lets it be heard (what it does not render is not read) */
+    const bool aux_heard = !(c.model == 2 && clip01(c.aux + M_(5)) <= 0.0f);
+    c.e->Render(p, out, aux_heard ? aux : NULL, BLK, &enveloped);
     if (c.model == 23) enveloped = false;     /* CHIP without its own envelope sustains: gate it */
     if (d.out < 0.0f) c.lim_out.Process(-d.out, out, BLK);
-    if (d.aux < 0.0f) c.lim_aux.Process(-d.aux, aux, BLK);
+    if (aux_heard && d.aux < 0.0f) c.lim_aux.Process(-d.aux, aux, BLK);
     {
         const float a = (d.out < 0.0f ? 1.0f : d.out) * (1.0f - clip01(c.aux + M_(5))), b = (d.aux < 0.0f ? 1.0f : d.aux) * clip01(c.aux + M_(5));
-        for (i = 0; i < BLK; i++) c.buf[i] = (out[i] * a + aux[i] * b) * 0.6f;
+        if (aux_heard) for (i = 0; i < BLK; i++) c.buf[i] = (out[i] * a + aux[i] * b) * 0.6f;
+        else for (i = 0; i < BLK; i++) c.buf[i] = (out[i] * a) * 0.6f;
     }
     if (!enveloped) {                    /* the low-pass gate (plaits/dsp/fx/low_pass_gate.h, in float) */
         const float tail = (20.0f * BLK) / kSampleRate * stmlib::SemitonesToRatio(-72.0f * c.dec + 12.0f * clip01(c.colour + M_(6))) - short_decay;

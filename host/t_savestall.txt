@@ -1,0 +1,26 @@
+# playing, and the flash cannot write meanwhile (rtbusy): the save is told, then done in a break at the bar line
+wait 4600
+rtbusy 1
+clipnote 0 0 0
+clipnote 0 0 4
+tap SAVE
+wait 400
+tap w5 80
+wait 300
+tap PLAY
+wait 800
+tap SAVE 80
+wait 200
+stat
+wait 1500
+stat
+wait 2000
+stat
+wait 1500
+stat
+wait 2500
+stat
+wait 3000
+stat
+wait 3000
+stat

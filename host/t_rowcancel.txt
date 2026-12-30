@@ -1,0 +1,30 @@
+# CLIPS: a row waiting to come in is cancelled by pressing its key again
+wait 4600
+clipnote 0 0 0
+clipnote 0 0 4
+clipnote 0 1 8
+clipnote 1 0 0
+clipnote 1 0 4
+clipnote 1 1 8
+tap SEQ
+wait 300
+tap PLAY
+wait 500
+echo == row 2 queued
+tap w2 80
+wait 100
+clips
+shot rc_queued
+echo == the same key again: cancelled, row 1 plays on
+tap w2 80
+wait 100
+clips
+shot rc_cancel
+wait 4500
+clips
+echo == and once more queues it, which then comes in
+tap w2 80
+wait 100
+clips
+wait 5000
+clips

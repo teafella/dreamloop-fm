@@ -1,0 +1,13 @@
+# a stall (the engine runs late, however long): the steps stay on the clock; only the notes that are stale are dropped
+wait 4600
+setstep 0 0
+setstep 0 4
+tap PLAY
+wait 1000
+tickpos
+stall 300
+wait 100
+tickpos
+stall 3000
+wait 100
+tickpos

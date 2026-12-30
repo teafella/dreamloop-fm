@@ -344,6 +344,7 @@ typedef struct {                         /* settings (saved with the user sounds
     uint8_t palette, invert, leds, sync, swing_view, rnd_style, rnd_density, lib_open;
     uint8_t screen_safe;                 /* 1: the panel at 12 MHz (C held at power-on toggles it) */
     uint8_t usb_only;                    /* 1: the device's own output is silent while a computer records over USB */
+    uint8_t quant;                       /* CLIPS: when a launched clip comes in: 0 at once, 1 beat, 2 half bar, 3 bar, 4 two bars, 5 four bars, 6 where the clip has played out */
     uint8_t notes_ch;                    /* notes in (MIDI IN jack, USB from a computer): 0 off, else the channel 1..16 */
 } settings_t;
 
@@ -428,6 +429,8 @@ int clips_pending(void);                 /* lanes still to switch */
 uint32_t clips_key(void);                /* the rows in play, four bits a lane */
 int clip_has_notes(int row, int lane);
 void clip_clear(int row, int lane);      /* its steps and locks */
+int clip_lane_move(int dst, int dl, int src, int sl);   /* a clip's sound and the rest but its notes, to another part's clip */
+void clip_follow(int la, int ra, int lb, int rb);   /* two clips changed places: the parts playing them go with them */
 int clip_copy(int dst, int src, int lane);   /* the whole clip; 0: no room for its locks */
 /* a clip on its own, for undo */
 typedef struct {

@@ -126,19 +126,19 @@ off over the last moments. The settings are the song's.
 
 **Clips.** The second SEQ page is a grid: a column for each part (B S M, then the drums K S H P) and 16 rows. A clip is
 named by its part and row (B1, S2 ...) and keeps its own steps and locks, sound, mix and sends, and LFOs. KNOB 4 moves the
-row cursor, KNOB 3 the column (the track), SELECT the tempo, KNOB 2 copies the picked clip into its part's first empty one and launches that (two clicks); the picked track's column is framed (D has no clips of its own and can't be picked here). MUTE stops the picked track's clip at once, and again brings it back from its start on the next bar (within a bar's first 4 steps: at once, in time, as if cued before the bar; a part's key tap the same); hold it to clear the picked track's clip in that row. A launched clip's own LFOs start over with it (those for all tracks run on). A short tap of a part's key launches its clip in that row (held: it only picks the track) (D does nothing); hold one part's key and tap another's to copy the first track's clip in the cursor row onto the second's (its notes, not its sound; undo takes it back); where that clip is already playing, the
+row cursor, KNOB 3 the column (the track), KNOB 1 the launch quantize (when a launched clip comes in: INSTANT, on the BEAT, 1/2 BAR, 1 BAR, 2 BARS, 4 BARS, or CLIP END, the default: where the clip has played out; a device setting), SELECT the tempo, KNOB 2 copies the picked clip one row down, over what is there (two clicks, the second confirms), and moves the cursor to the copy; it does not start it; the picked track's column is framed (D has no clips of its own and can't be picked here). MUTE stops the picked track's clip at once, and again brings it back from its start on the next bar (within a bar's first 4 steps: at once, in time, as if cued before the bar; a part's key tap the same). A launched clip's own LFOs start over with it (those for all tracks run on). A short tap of a part's key launches its clip in that row (held: it only picks the track) (D does nothing); hold a part's key and turn KNOB 3 (the part) and KNOB 4 (the row) to carry its clip of the cursor row, and let go to drop it: it and the clip where it lands change places, sound, mix, LFOs and locks too (UNDO: one press for each row it touched); hold one part's key and tap another's to copy the first track's clip in the cursor row onto the second's (its notes, not its sound; undo takes it back); where that clip is already playing, the
 key stops the part when the clip has played out (the key again launches it back). A stopped part is a muted one, and
 launching a clip or a row unmutes. The white keys launch whole rows, left to right
 being rows 1 to 16. While it plays, a launched row comes in all together, on the bar line where the longest clip playing
 has played out; a single clip launched comes in when its own part's clip has played out; stopped, both at once. An empty
 clip silences its part. Hold a white key and tap another to copy a row; hold a part's key and tap a white key to copy
-that one clip from the cursor's row. CLEAR held clears the cursor's row, or with a part's key held that clip. The editing
+that one clip from the cursor's row. CLEAR held clears the picked track's clip in the cursor row, or with a part's key held that part's; with a row's white key held, that whole row. The editing
 pages always edit the clip the picked part is playing, named at the top of the screen. D's own mix and LFO, swing, the
 recorded punch-ins and the LFOs for all tracks belong to rows.
 
 **Song mode is a list.** Each row says which clip every part plays, how many times it plays (1 to 16) and its own mutes,
-up to 99 rows. KNOB 3 picks a part, KNOB 2 its clip, SELECT the tempo; a white key sets all seven; OCT- or OCT+ (like SEQ): Clips, with the song off and the playing row's clips looping on; KNOB 1: repeats; a clip is as long as its track, or as it takes its longest sub-sequence to run; KNOB 4: pick a row (past the last, two clicks
-add a copy). B S M D and K S H P mute for that row. Tap C inserts a copy below; hold C deletes the row. The song's length
+up to 99 rows. KNOB 3 picks a part, KNOB 2 its clip, SELECT the tempo; a white key sets all seven; OCT- or OCT+ (like SEQ): Clips, with the song off and the playing row's clips looping on (on Clips, OCT- or OCT+ does the way back: the clips playing now, with their mutes, become a new song row below the one last played, and the song carries on from it); KNOB 1: repeats; a clip is as long as its track, or as it takes its longest sub-sequence to run; KNOB 4: pick a row (past the last, two clicks
+add a copy). B S M D and K S H P mute for that row (a tap; on release). Hold a part's key to pick up that part's clip in the selected row: KNOB 3 (the part) and KNOB 4 (the row) carry it, and letting go drops it; the clip where it lands and this one change places. Across parts the sound, notes, mix, LFOs and locks go with it, into a free clip of the other part (D's drums take no WAVE sound; UNDO puts the rows back). Tap C inserts a copy below; hold C deletes the row. The song's length
 shows beside the title. A row lasts as long as the longest of its clips. Launching a clip ends song mode. Outside song mode, SEQ held and a white key launches that row from any page. Hold SEQ on the song page for fill
 song and more.
 
@@ -236,7 +236,7 @@ The FM-1 shows up as a USB audio and MIDI device, on the Mac and on iPhone / iPa
 | BT OUT / BT IN | the Bluetooth build only: not built or tested in this fork |
 
 With MIDI IN the steps follow the clock and the sound is never stretched; tempo is measured over about one beat. If no clock
-arrives for 1 s it keeps running at the last tempo. A drum pad or computer on the MIDI notes channel (10) plays K S H P.
+arrives for 1 s it keeps running at the last tempo. A keyboard or computer sends notes over USB or the MIDI IN jack and plays tracks at the pitch it sends (note 60 is the track's own note, a semitone per note): MIDI channel 1 plays the selected track, channels 2-8 play B, S, M, then the drums K, S, H, P whatever is selected. The velocity counts, a sustaining sound holds until the note off, and with REC on while playing the notes are recorded with their pitch. SETUP: hold a track key and turn KNOB 4 to switch notes in on or off.
 
 **Launchpad / monome.** With USB out on GRID, a Launchpad shows the 16 patterns bottom right (orange, playing bright, next
 one blinking), the yellow punch-ins, the track and drum pads, two dice buttons for the picked

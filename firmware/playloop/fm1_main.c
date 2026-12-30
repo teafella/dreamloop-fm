@@ -19,7 +19,36 @@ static const uint8_t PANEL_ENC[NENC] = {0, 1, 6, 2, 3, 4, 5};
 volatile struct { uint32_t magic, pending, failed; } pl_bootguard __attribute__((section(".noinit")));
 #define bootguard pl_bootguard
 static volatile uint32_t audio_halves, audio_late, audio_max_us, audio_last_us, audio_t0, late_flash;
+/* A render that runs past a half's time loses the half's end of interrupt (it is acknowledged after the render), so the
+ * next one comes for the half after: the engine's clock (in samples) would run behind real time, and the music slow
+ * down by that half each time: see clock_follow. */
+static uint32_t halves_lost, last_half = 2u, fol_base, fol_count;
+/* How many halves went by since the last one rendered: the same half twice in a row says an odd number, the 24 MHz
+ * timer (the I2S clock is that timer / 544, so they cannot part; the base is renewed every second all the same)
+ * how many. The engine's clock moves on by them: the tempo stays on real time, however long the engine ran late.
+ * dq: the timer's halves minus the counted ones, in sixteenths of a half. */
+static void clock_follow(uint32_t t, uint32_t half)
+{
+    const uint32_t ht = HALF_FRAMES * 544u;                 /* (the I2S clock is the 24 MHz timer / 544: one clock) */
+    uint32_t lost = 0;
+    if (fol_base) {
+        const int32_t dq = (int32_t)((t - fol_base) * 16u / ht) - (int32_t)(fol_count * 16u);
+        if (half == last_half) lost = dq < 40 ? 1u : 2u * (uint32_t)((dq + 8) / 32) + 1u;
+        else if (dq >= 24) lost = 2u * (uint32_t)((dq + 8) / 32);
+        fol_count += lost + 1u;
+    }
+    if (!fol_base || (!lost && t - fol_base > 1000000u * FM1_TICKS_PER_US)) { fol_base = t; fol_count = 1u; }
+    if (lost) { eng_skip(lost * HALF_FRAMES); halves_lost += lost; }
+    last_half = half;
+}
 static volatile uint8_t in_audio;
+/* the load log: blocks by how much of their time they took (<50, <75, <100, <125, more), how many of those had a
+ * note-on or a WAVE table built in them, and the worst block's microseconds with what it held */
+extern uint32_t eng_lane_ticks(int c);
+static uint32_t chunk_us, late_pen, took_min, took_last, rt_ok, rt_no;          /* (flash write timing, below) */
+extern volatile uint32_t eng_prof_trig, eng_prof_wave, eng_prof_fire, eng_prof_tail[2];
+static uint32_t pf_n[5], pf_t[5], pf_w[5], pf_worst, pf_wt, pf_ww, pf_wf, pf_wl;
+
 static volatile uint32_t t5_nested_ticks;
 static uint8_t flash_ok;
 
@@ -81,11 +110,13 @@ void fm1_alnk0_irq(void)                     /* via isr_alnk0 (bsp/chip/fm1_isr.
     t5_nested_ticks = 0;
     fm1_audio_ack_aux(p);
     if (p & FM1_AUDIO_HALF) {
-        uint32_t half = fm1_audio_free_half(), i, us;
+        uint32_t half = fm1_audio_free_half(), i, us, pf_trig0, pf_wave0, pf_fire0, pf_tail0;
         int32_t *o = &abuf[half * HALF_WORDS];
+        clock_follow(t0, half);
 #if FELUCCA_UAC
         uac_render_start();
 #endif
+        pf_trig0 = eng_prof_trig; pf_wave0 = eng_prof_wave; pf_fire0 = eng_prof_fire; pf_tail0 = eng_prof_tail[0] + eng_prof_tail[1];
         pl_app_audio(aL, aR, (int)HALF_FRAMES);
         {   /* sync on: the left channel is only the pulse, sent at full scale (+6 dB over the music) */
             const int sync = eng_sync_out();
@@ -134,6 +165,13 @@ void fm1_alnk0_irq(void)                     /* via isr_alnk0 (bsp/chip/fm1_isr.
         audio_halves++;
         us = (fm1_ticks() - t0 - t5_nested_ticks) / FM1_TICKS_PER_US;
         if (us > audio_max_us) audio_max_us = us;
+        {
+            const uint32_t half_us = HALF_FRAMES * 1000000u / 44118u, pct = us * 100u / half_us;
+            const uint32_t b = pct < 50u ? 0u : pct < 75u ? 1u : pct < 100u ? 2u : pct < 125u ? 3u : 4u;
+            const uint32_t nt = eng_prof_trig - pf_trig0, nw = eng_prof_wave - pf_wave0;
+            pf_n[b]++; pf_t[b] += nt != 0; pf_w[b] += nw != 0;
+            if (us > pf_worst) { pf_worst = us; pf_wt = nt; pf_ww = nw; pf_wf = (eng_prof_fire - pf_fire0) / FM1_TICKS_PER_US; pf_wl = (eng_prof_tail[0] + eng_prof_tail[1] - pf_tail0) / FM1_TICKS_PER_US; }
+        }
         audio_last_us = us;
         eng_note_load((float)(int32_t)us / (float)(int32_t)(HALF_FRAMES * 1000000u / 44118u));
         eng_note_cores((float)(int32_t)us / (float)(int32_t)(HALF_FRAMES * 1000000u / 44118u),
@@ -511,14 +549,21 @@ static void mir_rx(uint32_t m)               /* a viewer's request (else the fra
         mir_on = 1;
         mir_seen = m;
     } else if (r == MIR_INFO) {              /* the name, then the load since the last asking and the cores */
-        char info[96];
+        char info[288];
         eng_meter_t em;
         uint32_t jobs;
         int two = eng_core2(&jobs);
         eng_meter(&em);
-        g_fmt(info, sizeof info, "%s | DSP %d MAX %d | CORE2 %d JOBS %d | STK %d", plat_version(),
-              (int)(em.load_avg * 100.0f + 0.5f), (int)(em.load_peak * 100.0f + 0.5f), two, (int)(jobs & 0x7FFFFFFF),
-              (int)fm1_cpu1_stack_used());      /* (TEMPORARY: the core-1 stack's deepest use, bytes) */
+        g_fmt(info, sizeof info, "%s | DSP %d MAX %d | CORE2 %d JOBS %d | STK %d | BLK %d %d %d %d %d | NOTE %d %d %d %d %d | WAVE %d %d %d %d %d | WORST %d us n%d w%d fire %d tail %d | LATE %d | LANE %d %d %d %d %d %d %d | FL %d %d %d %d %d %d %d | LOST %d",
+              plat_version(), (int)(em.load_avg * 100.0f + 0.5f), (int)(em.load_peak * 100.0f + 0.5f), two,
+              (int)(jobs & 0x7FFFFFFF), (int)fm1_cpu1_stack_used(),
+              (int)pf_n[0], (int)pf_n[1], (int)pf_n[2], (int)pf_n[3], (int)pf_n[4],
+              (int)pf_t[0], (int)pf_t[1], (int)pf_t[2], (int)pf_t[3], (int)pf_t[4],
+              (int)pf_w[0], (int)pf_w[1], (int)pf_w[2], (int)pf_w[3], (int)pf_w[4], (int)pf_worst, (int)pf_wt, (int)pf_ww, (int)pf_wf, (int)pf_wl, (int)audio_late,
+              (int)(eng_lane_ticks(0) / FM1_TICKS_PER_US), (int)(eng_lane_ticks(1) / FM1_TICKS_PER_US), (int)(eng_lane_ticks(2) / FM1_TICKS_PER_US),
+              (int)(eng_lane_ticks(3) / FM1_TICKS_PER_US), (int)(eng_lane_ticks(4) / FM1_TICKS_PER_US), (int)(eng_lane_ticks(5) / FM1_TICKS_PER_US),
+              (int)(eng_lane_ticks(6) / FM1_TICKS_PER_US), (int)chunk_us, (int)late_pen, (int)late_flash, (int)took_min, (int)took_last, (int)rt_ok, (int)rt_no, (int)halves_lost);
+        { uint32_t k; for (k = 0; k < 5u; k++) pf_n[k] = pf_t[k] = pf_w[k] = 0u; pf_worst = pf_wt = pf_ww = pf_wf = pf_wl = 0u; }
         (void)mir_put(mir_msg, mir_encode_info(mir_msg, info, sizeof mir_msg));
     }
 }
@@ -730,9 +775,12 @@ int plat_flash_erase(int s)
 
 /* what a 32-byte program takes on this chip, everything off included (0: not measured yet). Learned from
  * every write: a slower one raises it at once, faster ones lower it slowly. */
-static uint32_t chunk_us;
+/* chunk_us: a 32 byte write's time; late_pen: what late halves near writes added to it (it wears off) */
+#define CHUNK_EFF (chunk_us + late_pen)
 static void chunk_learn(uint32_t took)
 {
+    took_last = took;
+    if (!took_min || took < took_min) took_min = took;
     if (took + 100u > chunk_us) chunk_us = took + 100u;
     else chunk_us -= (chunk_us - took - 100u) / 16u;
 }
@@ -746,12 +794,12 @@ static uint32_t prog_gap(int *audio_seen)
 {
     const uint32_t half_us = HALF_FRAMES * 1000000u / 44118u, margin = 300u;
     uint32_t f, h, t0, el, tries;
-    for (tries = 0; *audio_seen && chunk_us + margin < half_us && tries < 8u; tries++) {
+    for (tries = 0; *audio_seen && CHUNK_EFF + margin < half_us && tries < 8u; tries++) {
         h = audio_halves;
         t0 = fm1_ticks();
         f = irq_save();
         el = (fm1_ticks() - audio_t0) / FM1_TICKS_PER_US;   /* still in this half's gap, with room? write now */
-        if (el + chunk_us + margin <= half_us) return f;
+        if (el + CHUNK_EFF + margin <= half_us) return f;
         irq_restore(f);
         while (audio_halves == h)            /* the end of the next render */
             if (fm1_ticks() - t0 > 4000u * FM1_TICKS_PER_US) { *audio_seen = 0; break; }   /* no audio: no wait */
@@ -768,8 +816,8 @@ int plat_flash_prog(int s, uint32_t off, const void *src, uint32_t n)
     if (!flash_ok || s < 0 || s >= 24 || off + n > 4096u) return -1;
     a = sector_off(s) + off;
     if (!FL_XDATA_OK(a, n)) return -8;
-    while (n) {                              /* 32 bytes at a time: short IRQ-off windows, and each one timed */
-        uint32_t k = 32u - (a & 31u), i, f, t0, took;
+    while (n) {                              /* each write timed, each one in a gap of the audio */
+        uint32_t k = 256u - (a & 255u), i, f, t0, took;      /* a page at a time: a write takes about as long whatever its size (2.3 ms measured for 32 bytes) */
         int rc;
         if (k > n) k = n;
         for (i = 0; i < k; i++) bounce[i] = p[i];
@@ -795,7 +843,7 @@ int plat_flash_prog(int s, uint32_t off, const void *src, uint32_t n)
 int plat_flash_prog_rt(int s, uint32_t off, const void *src, uint32_t n)
 {
     static uint8_t bounce[32] __attribute__((aligned(4)));
-    static uint32_t late_mark;
+    static uint32_t late_mark, late_h;
     static uint8_t check;
     const uint32_t half_us = HALF_FRAMES * 1000000u / 44118u, margin = 300u;
     uint32_t a, h, t0, i, f, took = 0, el;
@@ -803,15 +851,21 @@ int plat_flash_prog_rt(int s, uint32_t off, const void *src, uint32_t n)
     if (!flash_ok || s < 0 || s >= 24 || n == 0 || n > 32u || off + n > 4096u || (off & 255u) + n > 256u) return -1;
     a = sector_off(s) + off;
     if (!FL_XDATA_OK(a, n)) return -8;
-    if (check) {                             /* the last write: did a half come late after all? be slower */
+    if (check) {                             /* the last write: did a half come late right after it? be slower (a late half long after is not its doing) */
         check = 0;
-        if (audio_late != late_mark) { late_flash++; chunk_us += 200u; }
+        if (audio_late != late_mark && audio_halves - late_h <= 3u) { late_flash++; late_pen += 200u; if (late_pen > 1200u) late_pen = 1200u; }
+        else if (late_pen) late_pen -= (late_pen + 7u) / 8u;     /* a clean write: it wears off */
     }
 #if FELUCCA_UAC
     if (uac.feed) return 1;                  /* USB audio streams: its 1 ms packets would miss the write */
 #endif
     if (!chunk_us) chunk_us = 600u;          /* not measured yet: a usual write; the first one corrects it */
-    if (chunk_us + margin >= half_us) return 1;   /* too slow */
+    if (CHUNK_EFF + margin >= half_us) {
+        rt_no++;
+        if (late_pen > 50u) late_pen -= 50u;
+        else if (chunk_us > 500u) chunk_us -= chunk_us / 16u;     /* (one slow write must not shut writing off for good: it is measured again) */
+        return 1;
+    }   /* too slow (late halves' penalty wears off, or no save would ever start again) */
     for (i = 0; i < n; i++) bounce[i] = ((const uint8_t *)src)[i];
     h = audio_halves;
     t0 = fm1_ticks();
@@ -819,7 +873,7 @@ int plat_flash_prog_rt(int s, uint32_t off, const void *src, uint32_t n)
         if (fm1_ticks() - t0 > 4000u * FM1_TICKS_PER_US) return 1;
     f = irq_save();
     el = (fm1_ticks() - audio_t0) / FM1_TICKS_PER_US;   /* since this half's interrupt */
-    if (el + chunk_us + margin > half_us) { irq_restore(f); return 1; }   /* a long render: no room */
+    if (el + CHUNK_EFF + margin > half_us) { irq_restore(f); return 1; }   /* a long render: no room */
     fm1__led_lines(0);                       /* (no LED column stays lit meanwhile) */
     late_mark = audio_late;
     t0 = fm1_ticks();
@@ -827,6 +881,8 @@ int plat_flash_prog_rt(int s, uint32_t off, const void *src, uint32_t n)
     took = (fm1_ticks() - t0) / FM1_TICKS_PER_US;
     irq_restore(f);
     check = 1;
+    rt_ok++;
+    late_h = audio_halves;
     chunk_learn(took);
     return rc;
 }

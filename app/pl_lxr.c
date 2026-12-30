@@ -437,29 +437,27 @@ static int finished(const voice_t *s)
 }
 
 /* ------------------------------------------------------------------ audio --- */
+/* The three table reads interpolate in integers (a 15 bit fraction: the tables are 16 bit, so a step between two
+ * points is under 2^16 and the product fits 32 bits) and make one float of the result */
 static inline float wt_at(const int16_t *t, uint32_t ph)
 {
-    uint32_t i = ph >> 23;
-    float f = (float)(int32_t)((ph >> 7) & 0xFFFFu) * (1.0f / 65536.0f);
-    float a = (float)t[i], b = (float)t[(i + 1u) & (LXR_WLEN - 1)];
-    return (a + (b - a) * f) * (1.0f / 32768.0f);
+    const uint32_t i = ph >> 23;
+    const int32_t a = t[i], b = t[(i + 1u) & (LXR_WLEN - 1)];
+    return (float)(a + (((b - a) * (int32_t)((ph >> 8) & 0x7FFFu)) >> 15)) * (1.0f / 32768.0f);
 }
 /* wt_at on a saw level, which holds entries 0..256: entry i past the middle is -entry (512 - i) */
 static inline float saw_at(const int16_t *t, uint32_t ph)
 {
-    uint32_t i = ph >> 23, j = (i + 1u) & (LXR_WLEN - 1);
-    float f = (float)(int32_t)((ph >> 7) & 0xFFFFu) * (1.0f / 65536.0f);
-    float a = i <= LXR_WLEN / 2 ? (float)t[i] : -(float)t[LXR_WLEN - i];
-    float b = j <= LXR_WLEN / 2 ? (float)t[j] : -(float)t[LXR_WLEN - j];
-    return (a + (b - a) * f) * (1.0f / 32768.0f);
+    const uint32_t i = ph >> 23, j = (i + 1u) & (LXR_WLEN - 1);
+    const int32_t a = i <= LXR_WLEN / 2 ? t[i] : -t[LXR_WLEN - i], b = j <= LXR_WLEN / 2 ? t[j] : -t[LXR_WLEN - j];
+    return (float)(a + (((b - a) * (int32_t)((ph >> 8) & 0x7FFFu)) >> 15)) * (1.0f / 32768.0f);
 }
 /* wt_at on the LXR's sine, -cos in 512 steps: every other point of PL_SINE, three quarters on */
 static inline float sine_at(uint32_t ph)
 {
-    uint32_t j = (ph >> 23) * 2u + 768u;
-    float f = (float)(int32_t)((ph >> 7) & 0xFFFFu) * (1.0f / 65536.0f);
-    float a = (float)PL_SINE[j & 1023u], b = (float)PL_SINE[(j + 2u) & 1023u];
-    return (a + (b - a) * f) * (1.0f / 32768.0f);
+    const uint32_t j = (ph >> 23) * 2u + 768u;
+    const int32_t a = PL_SINE[j & 1023u], b = PL_SINE[(j + 2u) & 1023u];
+    return (float)(a + (((b - a) * (int32_t)((ph >> 8) & 0x7FFFu)) >> 15)) * (1.0f / 32768.0f);
 }
 /* the phase moved by the modulator's sample: a sine by m cycles, the tables by 4 m; a negative one not at all
  * (the LXR's float -> unsigned) */

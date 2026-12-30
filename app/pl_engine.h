@@ -89,6 +89,7 @@ void eng_set_lock_source(const void *first, int stride, int n, int lo, int hi, i
                          void (*sound)(int idx, float *p, uint8_t *x));   /* lo2..: the EM_VCUT.. targets */
 void eng_sync_pulse(uint32_t when);
 void eng_midi_clock(uint32_t when, uint8_t st);    /* MIDI clock out: F8 / FA at that sample (plat_midi_rt) */
+void eng_skip(uint32_t n);                         /* the clock on by n samples that were not rendered */
 void eng_midi_clock_stop(void);                    /* drop the queued ones, send FC */
 
 /* master: mask, crank filter -1..1, tempo, per-effect values */

@@ -527,8 +527,9 @@ static void costwave(void)
         sound_t s;
         memset(&s, 0, sizeof s);
         s.p[0] = 4.0f; s.p[1] = (float)HORT_WTAB; s.p[17] = 1.0f;
-        s.p[2] = 20; s.p[3] = (float)V[i].morph; s.p[4] = (float)V[i].pw; s.p[5] = (float)V[i].o2; s.p[6] = (float)V[i].shape;
-        s.p[7] = (float)V[i].sub; s.p[8] = (float)V[i].xm; s.p[9] = 7; s.p[10] = 20; s.p[11] = (float)V[i].uni;
+        /* the knobs are p[2 + i]: TUNE DECAY WAVE MORPH PW O2 O2SHP SUB XMOD O2TUN DETUNE UNISON */
+        s.p[3] = 127; s.p[4] = 20; s.p[5] = (float)V[i].morph; s.p[6] = (float)V[i].pw; s.p[7] = (float)V[i].o2; s.p[8] = (float)V[i].shape;
+        s.p[9] = (float)V[i].sub; s.p[10] = (float)V[i].xm; s.p[11] = 7; s.p[12] = 20; s.p[13] = (float)V[i].uni;
         s.x[X_SUS] = 127; s.x[X_REL] = 40;
         printf("WAVE\t%s\t%.4f\n", V[i].n, cost_run(&s, 0) - base);
     }
@@ -568,6 +569,8 @@ int main(int argc, char **argv)
         n = sscanf(line, "%31s %63s %63s %63s %63s", cmd, a, b, arg3, arg4);
         if (n < 1) continue;
         if (!strcmp(cmd, "wait")) run_ms((uint32_t)atoi(a));
+        else if (!strcmp(cmd, "stall")) eng_skip((uint32_t)((double)atoi(a) * SR / 1000.0));   /* stall MS: the engine ran that long without rendering (the clock moves on) */
+        else if (!strcmp(cmd, "tickpos")) printf("tick %u at sample %u (step %.3f s)\n", (unsigned)Q.tick_count, (unsigned)eng_now(), seq_step_samples() / SR);
         else if (!strcmp(cmd, "down")) { set(a, 1); run_ms(17); }
         else if (!strcmp(cmd, "up")) { set(a, 0); run_ms(17); }
         else if (!strcmp(cmd, "tap")) { set(a, 1); run_ms(n > 2 ? (uint32_t)atoi(b) : 80); set(a, 0); run_ms(34); }
@@ -1309,8 +1312,57 @@ int main(int argc, char **argv)
             lab_browse_name(Q.cur, CH[Q.cur].last.snd & 3, nm, sizeof nm);
             printf("preset: %s (%s)\n", nm, lab_role_name(lab_role(&KIT(Q.cur, CH[Q.cur].last.snd & 3))));
         }
+        else if (!strcmp(cmd, "setmodel")) {     /* setmodel T S MODEL [K0 .. K11]: a sustained voice-engine sound (MODEL as costall lists) into slot S of track T, its knobs as given */
+            sound_t w;
+            int k;
+            memset(&w, 0, sizeof w);
+            w.p[0] = 4.0f; w.p[1] = (float)atoi(arg3); w.p[17] = 1.0f;
+            {   /* the knobs: the numbers after the model */
+                const char *q = line;
+                char *end;
+                int t;
+                for (t = 0; t < 4 && *q; t++) { while (*q == ' ') q++; while (*q && *q != ' ') q++; }
+                for (k = 0; k < 12; k++) { long v = strtol(q, &end, 10); if (end == q) break; w.p[2 + k] = (float)v; q = end; }
+            }
+            w.x[X_SUS] = 127; w.x[X_REL] = 40;
+            snprintf(w.name, NAME_N, "model%d", atoi(arg3));
+            KIT(atoi(a) & 3, atoi(b) & 3) = w;
+            kit_send_all();
+        }
+        else if (!strcmp(cmd, "setpreset")) {    /* setpreset T S I: preset I (the number costall prints: the factory sounds, then the LXR presets) into slot S of track T */
+            sound_t w;
+            const int i = atoi(arg3);
+            if (i < LAB_NF) w = lab_factory(i);
+            else {
+                uint8_t set[LXR_NPARAM];
+                int lk, j;
+                memset(&w, 0, sizeof w);
+                lxr_preset(i - LAB_NF, &lk, set);
+                w.p[0] = (float)PL_LXR; w.p[1] = (float)lk;
+                for (j = 0; j < LXR_NPARAM; j++) lxr_put(w.p, j, set[j]);
+                w.p[17] = 1.0f;
+                lxr_preset_name(i - LAB_NF, w.name, NAME_N);
+            }
+            KIT(atoi(a) & 3, atoi(b) & 3) = w;
+            kit_send_all();
+        }
         else if (!strcmp(cmd, "costall")) costall();
         else if (!strcmp(cmd, "costwave")) costwave();
+        else if (!strcmp(cmd, "clipnote")) {     /* clipnote SLOT LANE STEP [PIT]: a default note into that clip of that part (0..6: B S M K S H P) */
+            const int lane = atoi(b) % NLANE;
+            step_t *st = trk_step_w(&S.pat[atoi(a) % SLOTS].t[lane], atoi(arg3) % MAXSTEPS);
+            *st = step_default(lane < TRK_PERC ? lane : TRK_PERC);
+            if (lane >= TRK_PERC) st->snd = (int8_t)(lane - TRK_PERC);
+            if (n >= 5) st->pit = (int8_t)atoi(arg4);
+        }
+        else if (!strcmp(cmd, "clipsteps")) {    /* clipsteps SLOT LANE: that clip's first 16 steps */
+            int i;
+            const int slot = atoi(a) % SLOTS, lane = atoi(b) % NLANE;
+            char row[17];
+            for (i = 0; i < 16; i++) { const step_t *st = trk_step(&S.pat[slot].t[lane], i); row[i] = st->on ? (char)('0' + st->vol) : '.'; }
+            row[16] = 0;
+            printf("clip %d %c: %s snd %d\n", slot + 1, "BSMKSHP"[lane], row, trk_step(&S.pat[slot].t[lane], 0)->snd);
+        }
         else if (!strcmp(cmd, "gate")) {         /* gate T: how long the note sounding on track T (0..3) holds its gate: 1e9 s, a key held down; or "none" */
             float secs = 0.0f, gate = 0.0f;
             const int t = atoi(a) & 3;

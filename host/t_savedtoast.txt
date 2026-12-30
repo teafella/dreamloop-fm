@@ -1,0 +1,32 @@
+# a library save says "saving nn... p%" while it runs and "saved to nn" when it is done, stopped or playing
+wait 4600
+clipnote 0 0 0
+tap SAVE
+wait 400
+tap w3 80
+wait 300
+tap SAVE 80
+wait 50
+stat
+wait 100
+stat
+wait 400
+stat
+wait 2500
+stat
+echo == playing
+tap w4 80
+wait 300
+tap PLAY
+wait 800
+tap SAVE 80
+wait 100
+stat
+wait 200
+stat
+wait 400
+stat
+wait 800
+stat
+wait 3000
+stat

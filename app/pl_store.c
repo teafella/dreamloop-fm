@@ -997,7 +997,7 @@ int store_user_encode(uint8_t *buf, int cap)
     int u, k;
     w8(&w, 'P'); w8(&w, 'L'); w8(&w, 'U'); w8(&w, '1');
     w8(&w, (uint8_t)(SET.palette | 0x80u)); w8(&w, SET.invert); w8(&w, SET.leds); w8(&w, SET.sync >= 3 ? SET.sync + 3 : SET.sync);
-    w8(&w, SET.rnd_style); w8(&w, SET.rnd_density); w8(&w, SET.lib_open); w8(&w, (uint8_t)((SET.usb_only == 1) | SET.screen_safe << 1 | (SET.usb_only == 2) << 2 | ((SET.notes_ch + 7) % 17) << 3));
+    w8(&w, SET.rnd_style); w8(&w, SET.rnd_density); w8(&w, SET.lib_open); w8(&w, (uint8_t)((SET.usb_only == 1) | SET.screen_safe << 1 | (SET.usb_only == 2) << 2 | (((SET.notes_ch ? 0 : 7) + (SET.quant + 1) % 7) % 17) << 3));
     for (u = 0; u < NUSER; u++) if (user_used[u]) m |= 1u << u;
     w32(&w, m);
     for (u = 0; u < NUSER; u++) {
@@ -1046,7 +1046,8 @@ int store_user_decode(const uint8_t *buf, int len)
         int b = r8(&r);
         SET.usb_only = (uint8_t)((b & 4) ? 2 : (b & 1));
         SET.screen_safe = (uint8_t)((b >> 1) & 1);
-        SET.notes_ch = (uint8_t)(((b >> 3) + 10) % 17);   /* (bits 3..7, kept so that older saves, 0 there, get 10) */
+        SET.notes_ch = (uint8_t)((b >> 3) % 17 < 7 || (b >> 3) % 17 > 13);   /* (bits 3..7: notes on 0..6, off 7..13, plus the launch quantize; older saves' 0: on, clip end) */
+        SET.quant = (uint8_t)(((b >> 3) % 7 + 6) % 7);
     }
     m = r32(&r);
     for (u = 0; u < NUSER; u++) {
@@ -1384,7 +1385,7 @@ int store_bg_user(void)
 int store_user_due(void) { return usr_due; }
 
 /* 32 bytes: 1 still running, 0 done, <0 failed (or cancelled by another save or load) */
-int store_bg_step(void)
+static int bg_step(int rt)
 {
     uint32_t sec_off, n;
     int sec, rc;
@@ -1392,9 +1393,12 @@ int store_bg_step(void)
     sec = BG.s[BG.seg].sec;
     sec_off = BG.s[BG.seg].off + BG.at;
     n = BG.s[BG.seg].len - BG.at;
-    if (n > 32u - (sec_off & 31u)) n = 32u - (sec_off & 31u);   /* 32 bytes: one short write between two renders */
+    {
+        const uint32_t lim = rt ? 32u : 256u;                  /* playing: 32 bytes, one short write between two renders; stopped: a page */
+        if (n > lim - (sec_off & (lim - 1u))) n = lim - (sec_off & (lim - 1u));
+    }
     blank &= ~(1u << sec);
-    rc = plat_flash_prog_rt(sec, sec_off, BG.s[BG.seg].src + BG.at, n);
+    rc = rt ? plat_flash_prog_rt(sec, sec_off, BG.s[BG.seg].src + BG.at, n) : plat_flash_prog(sec, sec_off, BG.s[BG.seg].src + BG.at, n);
     if (rc == 1) return 1;                                 /* not now: the next frame */
     if (rc) { BG.on = 0; BG.result = -4; if (BG.user) usr_due = 1; return BG.result; }
     BG.at += n;
@@ -1414,7 +1418,17 @@ int store_bg_step(void)
     return 0;
 }
 
+int store_bg_step(void) { return bg_step(1); }
+int store_bg_step_now(void) { return bg_step(0); }      /* stopped: the ordinary write, still a few bytes at a time */
 int store_bg_busy(void) { return BG.on; }
+int store_bg_progress(void)
+{
+    uint32_t all = 0, done = BG.at;
+    int k;
+    if (!BG.on) return 0;
+    for (k = 0; k < BG.nseg; k++) { all += BG.s[k].len; if (k < BG.seg) done += BG.s[k].len; }
+    return all ? (int)(done * 99u / all) : 0;
+}
 
 /* the viewer page's WAV export (2.0.2): the song as a save has it, in the blob, read out in pieces. An autosave
  * on its way already holds it there (the song of a moment ago); its length, else <0 */

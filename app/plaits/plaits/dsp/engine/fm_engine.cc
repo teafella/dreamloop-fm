@@ -90,6 +90,7 @@ void FMEngine::Render(
   
   Downsampler carrier_downsampler(&carrier_fir_);
   Downsampler sub_downsampler(&sub_fir_);
+  const bool want_sub = aux != NULL;   // (PlayLoop: aux is NULL while the AUX mix is 0: the sub is not heard)
   
   while (size--) {
     const float max_uint32 = 4294967296.0f;
@@ -109,14 +110,13 @@ void FMEngine::Render(
       float modulator = SinePM(
           modulator_phase_, modulator_fb * previous_sample_);
       float carrier = SinePM(carrier_phase_, amount * modulator);
-      float sub = SinePM(sub_phase_, amount * carrier * 0.25f);
       ONE_POLE(previous_sample_, carrier, 0.05f);
       carrier_downsampler.Accumulate(j, carrier);
-      sub_downsampler.Accumulate(j, sub);
+      if (want_sub) sub_downsampler.Accumulate(j, SinePM(sub_phase_, amount * carrier * 0.25f));
     }
     
     *out++ = carrier_downsampler.Read();
-    *aux++ = sub_downsampler.Read();
+    if (want_sub) *aux++ = sub_downsampler.Read();
   }
 }
 

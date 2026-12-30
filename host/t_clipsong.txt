@@ -1,0 +1,28 @@
+# CLIPS: OCT+ / OCT- copy the clips playing (and the mutes) into a new song row below the one last played, and open SONG on it
+wait 4600
+clipnote 0 0 0
+clipnote 2 0 4
+clipnote 3 1 8
+tap SEQ
+wait 300
+tap w3
+wait 100
+tap PLAY
+wait 1500
+echo == row 3 plays on B and S; M is muted
+tap MUTE
+tap K
+wait 100
+song
+clips
+tap OCT+
+wait 300
+echo == a new row below, with those clips; SONG is open on it
+song
+clips
+echo == OCT- on CLIPS again adds another
+tap SEQ
+wait 300
+tap OCT-
+wait 300
+song

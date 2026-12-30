@@ -1,28 +1,35 @@
-# Notes in (2.0.1): MIDI notes on the set channel (default 10) play the tracks; GM drum notes to their track and
-# sound, others note % 16; other channels and note-offs do nothing; REC on: recorded; SETUP, K held + KNOB 4: channel
+# Notes in: MIDI channel 1 plays the selected track, 2..8 B S M D-K D-S D-H D-P, at the note's pitch (60 = its own note);
+# channels 9+ and note-offs do nothing; REC on: recorded with the pitch; SETUP, K held + KNOB 4: on / off
 wait 4600
-echo --- channel 10 (99): kick 36, snare 38, closed hat 42, tom 45, note 61 (61 % 16 = 13: P2)
-note 99 36 100
-note 99 38 64
-note 99 42 20
-note 99 45 127
-note 99 61 90
-echo --- channel 1 (90), a note-off (89), velocity 0: nothing
-note 90 38 100
-note 89 38 0
-note 99 36 0
-echo --- REC on, playing: snare hits recorded
+echo --- channel 1 (90): every note plays the selected track (S), at its pitch: 60 is its own note
+tap S
+note 90 60 100
+note 80 60 0
+note 90 67 64
+note 90 48 20
+echo --- channels 2..8 (91..97): B, S, M, D-K, D-S, D-H, D-P whatever is selected
+note 91 60 100
+note 92 60 100
+note 93 60 100
+note 94 60 100
+note 95 60 100
+note 96 60 100
+note 97 60 100
+echo --- channel 9 (98), velocity 0: nothing
+note 98 60 100
+note 90 60 0
+echo --- REC on, playing: notes recorded with their pitch on S
 tap PLAY
 tap REC
 wait 300
-note 99 38 120
+note 90 62 120
 wait 250
-note 99 40 40
+note 90 55 40
 wait 300
 tap REC
 tap PLAY
 stepv
-echo --- SETUP, K held, KNOB 4 down to OFF, then channel 1
+echo --- SETUP, K held, KNOB 4 to OFF (a note does nothing), then ON again
 tap GLO
 tap GLO
 tap GLO
@@ -32,10 +39,10 @@ shot setup_notes
 down K
 turn K4 -20
 shot setup_notes_off
+note 90 36 100
 turn K4 1
 up K
 shot setup_notes_ch1
-note 99 36 100
 note 90 36 100
 tap SAVE
 tap SAVE

@@ -1,0 +1,27 @@
+# CLIPS: KNOB 1 is the launch quantize: INSTANT, BEAT, 1/2 BAR, 1 BAR, 2 BARS, 4 BARS, CLIP END (default)
+wait 4600
+clipnote 0 0 0
+clipnote 1 0 0
+tap SEQ
+wait 300
+tap PLAY
+wait 700
+echo == default CLIP END: row 2 waits for the bar line
+tap w2
+wait 150
+clips
+wait 3500
+clips
+echo == INSTANT: the next launch comes in within a step
+turn K1 -9
+wait 100
+tap w1
+wait 300
+clips
+echo == 2 BARS: waits, then comes in on a two bar line
+turn K1 4
+tap w2
+wait 150
+clips
+wait 6000
+clips

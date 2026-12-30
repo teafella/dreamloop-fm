@@ -1,0 +1,53 @@
+# CLIPS: hold a part's key, KNOB 3 (the part) and KNOB 4 (the row) carry its clip of the cursor row, letting go drops it: the two clips change places
+wait 4600
+clipnote 0 0 0
+clipnote 0 0 4
+clipnote 2 0 1
+clipnote 2 0 2
+clipnote 0 1 8
+clipnote 1 3 0
+tap SEQ
+wait 400
+echo == a tap on B still launches; a turn with no key held still moves the cursor
+turn K4 1
+turn K4 -1
+shot clip_a
+echo == hold B on row 1, carry it to row 3 (the same part): B1 and B3 change places
+down K
+wait 200
+turn K4 1
+turn K4 1
+wait 100
+shot clip_drag
+up K
+wait 300
+clipsteps 0 0
+clipsteps 2 0
+echo == the cursor follows it; now hold B and carry it across parts, to the K part of row 2
+down K
+wait 200
+turn K3 1
+turn K3 1
+turn K3 1
+turn K4 -1
+wait 100
+shot clip_cross
+up K
+wait 300
+clipsteps 1 0
+clipsteps 1 3
+clipsteps 2 0
+echo == undo: a step for each row it changed, so two
+tap UNDO
+wait 200
+clipsteps 2 0
+clipsteps 1 3
+tap UNDO
+wait 200
+clipsteps 1 0
+clipsteps 1 3
+clipsteps 2 0
+echo == no turn: the key is a tap
+tap K
+wait 200
+shot clip_tap

@@ -165,7 +165,7 @@ turn SELECT 1
 wait 100
 stat
 shot selknob
-echo == MUTE held clears the picked clip (tap: still a mute); CLEAR names the row
+echo == MUTE held is only a mute (on release); CLEAR held clears the picked clip; a row's white key held with CLEAR clears the row
 tap HOME
 wait 600
 tap SEQ
@@ -175,20 +175,47 @@ wait 100
 tap S
 wait 200
 down MUTE
+wait 1400
+up MUTE
+wait 200
+clipsteps 0 0
+clipsteps 0 1
+clipsteps 1 1
+shot muteheld
+tap MUTE
+wait 200
+down CLEAR
 wait 400
 shot wipebar
 wait 500
-up MUTE
+up CLEAR
 wait 200
+clipsteps 0 0
+clipsteps 0 1
+clipsteps 1 1
 shot wiped
 tap UNDO
 wait 400
+clipsteps 0 0
+clipsteps 0 1
+clipsteps 1 1
 shot unwiped
-down CLEAR
+down w1
 wait 200
-shot clearrow
+down CLEAR
+wait 1000
 up CLEAR
+up w1
 wait 300
+clipsteps 0 0
+clipsteps 0 1
+clipsteps 1 1
+shot clearrow
+tap UNDO
+wait 300
+clipsteps 0 0
+clipsteps 0 1
+clipsteps 1 1
 echo == KNOB 3 picks the column on CLIPS and SONG; SELECT is the tempo; KNOB 2 twice duplicates the clip
 tap HOME
 wait 600

@@ -156,10 +156,12 @@ static int wt_get(int wave, int lv, int lane, int keep)
     return best;
 }
 
+volatile uint32_t eng_prof_wave;                        /* tables built so far (the load log) */
 static void wt_start(int wave)                          /* wt_amp / wt_phs for a wave: every harmonic at the same RMS */
 {
     float amp[65], phs[65], s = 0.0f, g;
     int n;
+    eng_prof_wave++;
     wt_harm(wave, amp, phs);
     for (n = 1; n <= 64; n++) s += amp[n] * amp[n];
     g = s > 0.0f ? WT_RMS / wt_sqrt(s * 0.5f) : 0.0f;
@@ -241,7 +243,7 @@ static int32_t wt_osc2(int sh, uint32_t ph, uint32_t inc, uint32_t pw)
 {
     const int pos = clamp(sh, 0, 127) * 3, a = pos >= 254 ? 2 : pos / 127, fr = (pos - a * 127) * 258;
     int32_t y = wt_shape(a, ph, inc, pw);
-    if (fr) y += (int32_t)(((int64_t)(wt_shape(a + 1, ph, inc, pw) - y) * fr) >> 15);
+    if (fr) y += ((wt_shape(a + 1, ph, inc, pw) - y) * fr) >> 15;      /* (the shapes are within +-2^15 and fr under 2^15: it fits 32 bits) */
     return y;
 }
 /* an increment moved by exactly c cents: x 2^(c / 1200), once a block */
@@ -285,6 +287,21 @@ static void wt_trigger(track_t *t, dvoice_t *v)
     v->env[1] = ENV1;
     v->k[1] = p[1] >= 127 ? 65536u : dk(34 + clamp(p[1], 0, 126) * 87 / 127);
 }
+/* k^16 of a Q16 factor (65536 stays 1) */
+static uint32_t wt_pow16(uint32_t k)
+{
+    uint64_t q;
+    int r;
+    if (k >= 65536u) return 65536u;
+    q = (uint64_t)k << 14;                              /* Q30: four squarings lose nothing that shows */
+    for (r = 0; r < 4; r++) q = (q * q) >> 30;
+    return (uint32_t)((q + 8192u) >> 14);
+}
+/* the voice's gain from its two envelopes (Q24 each), Q22 with the output scale, velocity and voice level in gs */
+static inline int32_t wt_gain22(int32_t amp, int32_t env, float gs)
+{
+    return (int32_t)((float)mulq16(amp, (uint32_t)env >> 8) * gs);
+}
 static void wt_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
 {
     const int16_t *p = &t->p[P_E0];
@@ -307,8 +324,10 @@ static void wt_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
     const int32_t dc = clamp(p[10], 0, 100), ucents = uni ? dc : 0;      /* DETUNE: cents, one a step */
     int32_t gq = v->f[1];
     uint32_t i, ph = v->ph[0], ph1 = v->ph[1], ph2 = v->ph[2], pc1 = (uint32_t)v->c[0].a1, pc2 = (uint32_t)v->c[0].a2;
-    int32_t amp = v->env[0], mq = v->f[0] << 8;
-    uint32_t inc2, ic1, ic2;
+    int32_t amp = v->env[0], mq = v->f[0] << 8, g22 = 0, ds = 0, a_last = 0;
+    uint32_t inc2, ic1, ic2, left = 0;
+    const float gs = 0.375f * (float)vel_gain(v) * (1.0f / 32768.0f) * (float)VOICE_FS * (1.0f / 32768.0f);   /* amp x env 2 (Q24) to Q22 x WT_OUT / 2 x velocity x the voice level */
+    const uint32_t rel16 = wt_pow16(WT_REL), dec16 = wt_pow16(v->k[1]);
     v->inc[1] = v->inc[0] >> 1;
     inc2 = (o2 || xm) ? wt_cents(acid_inc((int32_t)v->k[0] + clamp(p[9], -24, 24) * 16), dc + t->fine) : 0u;   /* (what is turned down costs nothing) */
     v->inc[2] = inc2;
@@ -317,6 +336,26 @@ static void wt_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
     for (i = 0; i < n; i++) {
         int32_t w = 0, x, a, y2r = 0;
         uint32_t phr = ph;
+        if (!left) {                                    /* every 16 samples: the gain at its two ends, a ramp between */
+            const uint32_t m = n - i < 16u ? n - i : 16u;
+            const int32_t g0 = wt_gain22(amp, v->env[1], gs);
+            uint32_t j;
+            if (m == 16u) {
+                if (v->x[2] & 1) { if (!(v->x[2] & 2)) { amp += WT_ATT * 16; if (amp >= ENV1) { amp = ENV1; v->x[2] |= 2; } } }
+                else amp = mulq16(amp, rel16);
+                v->env[1] = mulq16(v->env[1], dec16);
+            } else {
+                for (j = 0; j < m; j++) {
+                    if (v->x[2] & 1) { if (!(v->x[2] & 2)) { amp += WT_ATT; if (amp >= ENV1) { amp = ENV1; v->x[2] |= 2; } } }
+                    else amp = mulq16(amp, WT_REL);
+                    v->env[1] = mulq16(v->env[1], v->k[1]);
+                }
+            }
+            g22 = g0;
+            ds = (wt_gain22(amp, v->env[1], gs) - g0) / (int32_t)m;
+            left = m;
+        }
+        left--;
         if (o2 || xm) {                                 /* osc 2: heard (o2) and, as FM, steering osc 1 */
             y2r = wt_osc2(p[6], ph2, inc2, 0x80000000u);
             if (xm > 0) phr = ph + (uint32_t)(y2r * xm) * 1032u;
@@ -324,7 +363,7 @@ static void wt_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
         if (a_ok) {
             w = wt_read(ta, phr, bits);
             if (use_b) {
-                const int32_t wb = pwm ? (int32_t)(((int64_t)(w - wt_read(ta, phr + pwd, bits)) * pwg) >> 12)
+                const int32_t wb = pwm ? ((w - wt_read(ta, phr + pwd, bits)) * pwg) >> 12
                                        : wt_read(tb, phr, bits);
                 w += ((wb - w) * (mq >> 9)) >> 14;
                 w = (w * (gq >> 3)) >> 13;
@@ -343,15 +382,12 @@ static void wt_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
             ph = nph;
         }
         ph1 += v->inc[0] >> 1; pc1 += ic1; pc2 += ic2;
-        if (v->x[2] & 1) {
-            if (!(v->x[2] & 2)) { amp += WT_ATT; if (amp >= ENV1) { amp = ENV1; v->x[2] |= 2; } }
-        } else {
-            amp = mulq16(amp, WT_REL);
-        }
-        v->env[1] = mulq16(v->env[1], v->k[1]);
-        a = (int32_t)(((int64_t)x * qm(amp, v->env[1]) * WT_OUT) >> 25);
-        dm_put(v, out, i, a);
+        g22 += ds;
+        a = (x * (g22 >> 8)) >> 14;                     /* (x up to 2^16, the gain at most 2^14.2: 31 bits) */
+        out[i] += a;
+        a_last = a;
     }
+    if (n) v->last = a_last;
     v->ph[0] = ph; v->ph[1] = ph1; v->ph[2] = ph2;
     v->c[0].a1 = (int32_t)pc1; v->c[0].a2 = (int32_t)pc2;
     v->env[0] = amp;

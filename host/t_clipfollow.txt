@@ -1,0 +1,36 @@
+# CLIPS: a clip that is playing keeps playing where it is dropped
+wait 4600
+clipnote 0 0 0
+clipnote 0 0 4
+clipnote 0 1 8
+clipnote 2 0 1
+clipnote 2 0 2
+tap SEQ
+wait 300
+tap PLAY
+wait 1500
+clips
+echo == B1 is playing: carry it to row 3 (same part): B plays row 3, no restart, not muted
+down K
+wait 200
+turn K4 1
+turn K4 1
+wait 100
+up K
+wait 300
+clips
+clipsteps 2 0
+clipsteps 0 0
+wait 1500
+clips
+echo == now carry it across parts, to the S part of row 2: S plays row 2 from the same step, B is quiet
+down K
+wait 200
+turn K3 1
+turn K4 -1
+wait 100
+up K
+wait 300
+clips
+wait 1500
+clips
